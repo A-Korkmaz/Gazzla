@@ -86,8 +86,9 @@ Canlı site: https://gazzla-08t7.netlify.app/ — Netlify, GitHub `main` dalına
     `gemini-flash-lite-latest` dener (25 sn cevapsız → sıradaki; akış 45 sn durursa "yarıda kesildi").
   - pdf.js arka plandaki sekmede sayfa çizemiyor (requestAnimationFrame durur): okuma sırasında sekme önde olmalı.
 - Giriş **zorunlu değil**; uygulama girişsiz de çalışır.
-- Gaz mesajlarındaki hitap adı **giriş yapan hesaptan** gelir (`main.ts` → `userName()`: Gazzla kullanıcı adı,
-  yoksa e-postanın @ öncesi); girişsizse ad yazılmaz. `settings.userName` artık kullanılmıyor (eskiden herkese "Ahmet" kaydediliyordu).
+- Gaz mesajlarındaki hitap adı (`main.ts` → `userName()`): Hesap sayfasındaki **"Adın"** kartında seçilen ad
+  (girişliyse Supabase hesabının `user_metadata.name`'inde, her cihazda aynı; girişsizse `gazzla.displayName`),
+  yoksa Gazzla kullanıcı adı, yoksa e-postanın @ öncesi; hiçbiri yoksa ad yazılmaz. `settings.userName` artık kullanılmıyor (eskiden herkese "Ahmet" kaydediliyordu).
 - Kayıtların asıl yeri cihaz (localStorage); giriş yapılmışsa arka planda Supabase'e eşitlenir.
 - **Proje adları arkadaşlardan gizli.** Arkadaşlar seans satırlarını okuyamaz; sadece `friend_totals()`
   fonksiyonundan toplam süreleri ve `presence` tablosundan "çalışıyor/arada/duraklattı" durumunu görür.

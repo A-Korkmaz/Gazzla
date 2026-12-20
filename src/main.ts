@@ -44,6 +44,7 @@ import {
 import {
   getCurrentUser,
   onAuthChange,
+  saveDisplayName,
   signIn,
   signOut,
   signUp,
@@ -79,12 +80,23 @@ let editingSubject: string | undefined; // adı değiştirilen ders
 let confirmDelete: string | undefined; // silinmek üzere onay bekleyen ders
 let currentSubject: string | undefined = settings.lastSubject; // en son seçilen ders hatırlanır
 let phaseTotalMs = 0; // şu anki seansın toplam süresi (halkayı doldurmak için)
+const LOCAL_NAME_KEY = "gazzla.displayName"; // girişsiz kullanımda bu cihazdaki ad
+
+function localName(): string {
+  try {
+    return localStorage.getItem(LOCAL_NAME_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
 /**
- * Gaz mesajlarında hitap edilen ad: giriş yapan hesabın kendi bilgisinden gelir
- * (önce Gazzla kullanıcı adı, yoksa e-postanın @ öncesi). Girişsizse boş; mesajlar adsız yazılır.
+ * Gaz mesajlarında hitap edilen ad. Hesap sayfasından seçilen ad varsa o; yoksa hesabın bilgisinden
+ * (Gazzla kullanıcı adı, yoksa e-postanın @ öncesi). Girişsizse bu cihazda seçilen ad ya da boş (adsız mesaj).
  */
 function userName(): string {
-  if (!authUser) return "";
+  if (!authUser) return localName();
+  if (authUser.name) return authUser.name; // kullanıcının kendi seçtiği ad, olduğu gibi
   const raw = myProfile?.username || authUser.email.split("@")[0] || "";
   const word = raw.split(/[._\-\d+]+/).find(Boolean) ?? "";
   return word ? word.charAt(0).toLocaleUpperCase("tr") + word.slice(1) : "";
@@ -1436,6 +1448,47 @@ window.setInterval(() => {
 
 // ---------- Hesap ekranı ----------
 
+/** Hesap sayfasındaki "Adın" kartı: gaz mesajlarında sana nasıl seslenilsin. */
+function nameCardHtml(): string {
+  const current = authUser ? authUser.name ?? "" : localName();
+  return `
+    <section class="card account">
+      <div class="card-title">Adın</div>
+      <p class="muted small-note">Gaz mesajlarında sana bu adla seslenilir${authUser ? "; hesabına kaydedilir, her cihazda aynı olur" : "; bu cihazda saklanır"}.</p>
+      <form id="name-form" class="inline-form">
+        <input id="name-input" type="text" maxlength="30" autocomplete="given-name"
+          placeholder="${escapeHtml(userName() || "Adın")}" value="${escapeHtml(current)}" />
+        <button type="submit" class="small primary">Kaydet</button>
+      </form>
+    </section>`;
+}
+
+function bindNameCard(): void {
+  document.querySelector("#name-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = document.querySelector<HTMLInputElement>("#name-input")!;
+    const name = input.value.trim().slice(0, 30);
+    const btn = document.querySelector<HTMLButtonElement>("#name-form button")!;
+    if (authUser) {
+      btn.disabled = true;
+      const error = await saveDisplayName(name);
+      btn.disabled = false;
+      if (error) return toast(error);
+      if (authUser) authUser.name = name || undefined;
+    } else {
+      try {
+        if (name) localStorage.setItem(LOCAL_NAME_KEY, name);
+        else localStorage.removeItem(LOCAL_NAME_KEY);
+      } catch {
+        /* gizli pencere */
+      }
+    }
+    hypeMessage = hype.start(userName());
+    toast(userName() ? `Tamam ${userName()}, artık sana böyle sesleneceğim!` : "Ad silindi.");
+    render();
+  });
+}
+
 function renderAccount(): void {
   const back = `<button id="back" class="back">← Zamanlayıcıya dön</button>`;
 
@@ -1443,6 +1496,7 @@ function renderAccount(): void {
     app.innerHTML = `
       ${headerHtml()}
       ${back}
+      ${nameCardHtml()}
       <section class="card account">
         <div class="card-title">Hesap</div>
         <p>Giriş yapıldı: <strong>${escapeHtml(authUser.email)}</strong></p>
@@ -1452,6 +1506,7 @@ function renderAccount(): void {
           aynı hesapla telefondan girince orada da görünür. Proje adlarını arkadaşların göremez.</p>
         <button id="sign-out" class="secondary" ${authBusy ? "disabled" : ""}>Çıkış yap</button>
       </section>`;
+    bindNameCard();
     document.querySelector("#sync-now")!.addEventListener("click", () => runSync(true));
     document.querySelector("#sign-out")!.addEventListener("click", async () => {
       authBusy = true;
@@ -1466,6 +1521,7 @@ function renderAccount(): void {
     app.innerHTML = `
       ${headerHtml()}
       ${back}
+      ${nameCardHtml()}
       <section class="card account">
         <div class="card-title">${signup ? "Hesap oluştur" : "Giriş yap"}</div>
         <p class="muted small-note">Giriş zorunlu değil; arkadaşlarınla ilerlemeyi paylaşmak için gerekecek.</p>
@@ -1486,6 +1542,7 @@ function renderAccount(): void {
         </button>
       </section>`;
 
+    bindNameCard();
     document.querySelector("#auth-switch")!.addEventListener("click", () => {
       authMode = signup ? "signin" : "signup";
       render();

@@ -36,10 +36,21 @@ export async function checkConnection(): Promise<{ ok: boolean; detail: string }
 export interface AuthUser {
   id: string;
   email: string;
+  name?: string; // kullanıcının kendi seçtiği hitap adı (hesap bilgisinde, her cihazda aynı)
 }
 
-function toAuthUser(user: { id: string; email?: string } | null | undefined): AuthUser | null {
-  return user ? { id: user.id, email: user.email ?? "" } : null;
+type RawUser = { id: string; email?: string; user_metadata?: { name?: unknown } };
+
+function toAuthUser(user: RawUser | null | undefined): AuthUser | null {
+  if (!user) return null;
+  const name = typeof user.user_metadata?.name === "string" ? user.user_metadata.name.trim() : "";
+  return { id: user.id, email: user.email ?? "", name: name || undefined };
+}
+
+/** Hitap adını hesaba kaydet (Supabase hesabının "user_metadata"sına; ayrı tablo gerekmez). Hata varsa mesaj döner. */
+export async function saveDisplayName(name: string): Promise<string | undefined> {
+  const { error } = await supabase.auth.updateUser({ data: { name } });
+  return error ? "Ad kaydedilemedi, internet bağlantını kontrol et." : undefined;
 }
 
 /** Şu an giriş yapmış kullanıcı ya da null. */
