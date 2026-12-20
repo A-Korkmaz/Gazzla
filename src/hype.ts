@@ -44,7 +44,9 @@ const BREAK_OVER = [
 
 function pick(list: string[], name: string): string {
   const msg = list[Math.floor(Math.random() * list.length)];
-  return msg.replaceAll("{ad}", name);
+  if (name) return msg.replaceAll("{ad}", name);
+  // Ad bilinmiyorsa (giriş yok) "{ad}"ı boşluğuyla birlikte at: "Helal {ad}!" → "Helal!"
+  return msg.replace(/ ?\{ad\}/g, "");
 }
 
 export const hype = {

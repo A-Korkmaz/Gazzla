@@ -20,6 +20,11 @@
   box-sizing: border-box;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
@@ -68,7 +73,9 @@ body::after {
   z-index: 1;
   width: 100%;
   max-width: 440px;
-  padding: 20px 20px 40px;
+  /* Telefonda çentik / durum çubuğu / alttaki çizgi altına içerik girmesin (ana ekrandan tam ekran açılınca) */
+  padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+    calc(40px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -818,11 +825,13 @@ button.danger {
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border-right: 1px solid var(--border);
-  padding: 18px 14px;
+  padding: max(18px, env(safe-area-inset-top)) 14px max(18px, env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
   display: flex;
   flex-direction: column;
   gap: 4px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   z-index: 51;
   animation: slide-in 0.22s ease;
 }
@@ -2982,4 +2991,42 @@ a.btn-link:hover { background: rgba(255, 255, 255, 0.1); }
   .ai-mat-meta {
     display: none;
   }
+}
+
+/* ---------- Telefona yükle penceresi (pwa.ts) ---------- */
+.install-help {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: fade-in 0.2s ease;
+}
+.install-card {
+  width: min(420px, 100%);
+  background: rgba(15, 20, 36, 0.96);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.8);
+}
+.install-icon { width: 56px; height: 56px; border-radius: 14px; }
+.install-card h3 { margin: 4px 0 0; font-size: 18px; }
+.install-card p { margin: 0; font-size: 14px; }
+.install-card ol { margin: 6px 0 8px; padding-left: 20px; display: grid; gap: 6px; font-size: 15px; line-height: 1.4; }
+@media (min-width: 900px) {
+  .install-help { align-items: center; }
+}
+
+/* Telefonda yazı alanına dokununca iPhone sayfayı büyütmesin (16 px altı yazıda büyütüyor) */
+@media (max-width: 899px) {
+  input, select, textarea { font-size: max(16px, 1em); }
 }

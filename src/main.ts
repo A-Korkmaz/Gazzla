@@ -3,6 +3,7 @@
 
 import "./style.css";
 import { initLanding } from "./landing";
+import { canOfferInstall, initPwa, promptInstall } from "./pwa";
 import { CountdownTimer } from "./timer";
 import {
   addSession,
@@ -78,7 +79,17 @@ let editingSubject: string | undefined; // adı değiştirilen ders
 let confirmDelete: string | undefined; // silinmek üzere onay bekleyen ders
 let currentSubject: string | undefined = settings.lastSubject; // en son seçilen ders hatırlanır
 let phaseTotalMs = 0; // şu anki seansın toplam süresi (halkayı doldurmak için)
-let hypeMessage = hype.start(settings.userName);
+/**
+ * Gaz mesajlarında hitap edilen ad: giriş yapan hesabın kendi bilgisinden gelir
+ * (önce Gazzla kullanıcı adı, yoksa e-postanın @ öncesi). Girişsizse boş; mesajlar adsız yazılır.
+ */
+function userName(): string {
+  if (!authUser) return "";
+  const raw = myProfile?.username || authUser.email.split("@")[0] || "";
+  const word = raw.split(/[._\-\d+]+/).find(Boolean) ?? "";
+  return word ? word.charAt(0).toLocaleUpperCase("tr") + word.slice(1) : "";
+}
+let hypeMessage = hype.start(userName());
 let hypeInterval: number | undefined;
 type GoalKind = "daily" | "weekly" | "subject";
 let editingGoal: GoalKind | undefined; // hangi hedef düzenleniyor (yoksa hiçbiri)
@@ -142,7 +153,7 @@ function startPhase(kind: "work" | "break", minutes: number): void {
   presetMin = undefined; // asistanın ayarladığı süre bir kez kullanılır
   phase = kind;
   phaseTotalMs = minutes * 60_000;
-  hypeMessage = kind === "work" ? hype.start(settings.userName) : "Mola zamanı. Kalk, su iç, gözlerini dinlendir.";
+  hypeMessage = kind === "work" ? hype.start(userName()) : "Mola zamanı. Kalk, su iç, gözlerini dinlendir.";
   render(); // önce ekranı çiz, sonra sayacı başlat (yoksa saat yazacak yer olmaz)
   timer.start(minutes);
   publishPresence();
@@ -168,18 +179,18 @@ function finishPhase(): void {
       subj !== undefined && subjGoal !== undefined && subjBefore < subjGoal && weekWorkMinutes(subj) >= subjGoal;
     // Önem sırası: genel haftalık > ders haftalık > günlük. Sadece en önemlisinin mesajı çıkar.
     hypeMessage = weekJustMet
-      ? hype.weekGoalMet(settings.userName)
+      ? hype.weekGoalMet(userName())
       : subjJustMet
-        ? hype.subjectGoalMet(settings.userName, subj!)
+        ? hype.subjectGoalMet(userName(), subj!)
         : goalJustMet
-          ? hype.goalMet(settings.userName)
-          : hype.done(settings.userName);
+          ? hype.goalMet(userName())
+          : hype.done(userName());
     notify(hypeMessage);
     confetti();
     if (goalJustMet || weekJustMet || subjJustMet) setTimeout(confetti, 700); // hedef tuttuysa ekstra konfeti
     if (weekJustMet) setTimeout(confetti, 1400); // haftalık hedefte bir tur daha
   } else {
-    hypeMessage = hype.breakOver(settings.userName);
+    hypeMessage = hype.breakOver(userName());
     notify(hypeMessage);
   }
   phase = "askNext";
@@ -286,6 +297,7 @@ const ICONS = {
   collapse: svgIcon('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15M15.5 10l-2 2 2 2"/>'),
   expand: svgIcon('<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15M13.5 10l2 2-2 2"/>'),
   close: svgIcon('<path d="M6 6l12 12M18 6 6 18"/>'),
+  phone: svgIcon('<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 7v7M9.2 11.5 12 14.3l2.8-2.8M10.5 18.5h3"/>'),
   sparkle: svgIcon('<path d="M12 3.5c.6 4.3 2.2 5.9 6.5 6.5-4.3.6-5.9 2.2-6.5 6.5-.6-4.3-2.2-5.9-6.5-6.5 4.3-.6 5.9-2.2 6.5-6.5z"/><path d="M18.5 15.5c.2 1.6.9 2.3 2.5 2.5-1.6.2-2.3.9-2.5 2.5-.2-1.6-.9-2.3-2.5-2.5 1.6-.2 2.3-.9 2.5-2.5z"/>'),
   // Satır içi küçük ikonlar (düğmeler, süre notu)
   bolt: svgIcon('<path d="M13 3 5 13.5h6L10.5 21 19 10h-6z"/>'),
@@ -487,7 +499,7 @@ function render(): void {
     if (phase === "work" && !timer.paused) {
       hypeInterval = window.setInterval(() => {
         const el = document.querySelector("#hype");
-        if (el) el.textContent = hype.working(settings.userName);
+        if (el) el.textContent = hype.working(userName());
       }, 60_000);
     }
   } else {
@@ -858,7 +870,7 @@ function assistantContext(): string {
   const fmt = (m: number) => formatMinutes(Math.floor(m));
   const lines = [
     `Şu an: ${now.toLocaleString("tr-TR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}`,
-    settings.userName ? `Kullanıcının adı: ${settings.userName}` : "",
+    userName() ? `Kullanıcının adı: ${userName()}` : "",
     `Bugün çalışılan: ${fmt(todayWorkMinutes())} (günlük hedef: ${settings.dailyGoalMin > 0 ? fmt(settings.dailyGoalMin) : "yok"})`,
     `Bu hafta (pazartesiden beri) çalışılan: ${fmt(weekWorkMinutes())} (haftalık hedef: ${settings.weeklyGoalMin > 0 ? fmt(settings.weeklyGoalMin) : "yok"})`,
     `Seri: üst üste ${currentStreak(settings.dailyGoalMin)} gün günlük hedef tutturuldu`,
@@ -977,6 +989,7 @@ function renderMenu(): void {
         label: "Hesap",
         note: authUser ? escapeHtml(authUser.email) : "Giriş yapılmadı",
       })}
+      ${canOfferInstall() ? item({ attrs: "data-install", active: false, icon: ICONS.phone, label: "Telefona yükle", note: "Uygulama gibi aç" }) : ""}
     </nav>`;
 
   menuRoot.querySelector(".menu-toggle")?.addEventListener("click", () => {
@@ -999,6 +1012,11 @@ function renderMenu(): void {
   menuRoot.querySelectorAll<HTMLButtonElement>(".menu-item").forEach((btn) =>
     btn.addEventListener("click", () => {
       const go = btn.dataset.go;
+      if (btn.dataset.install !== undefined) {
+        close();
+        void promptInstall();
+        return;
+      }
       if (btn.dataset.subject !== undefined) {
         focusSubject = btn.dataset.subject;
         currentSubject = focusSubject;
@@ -1185,11 +1203,22 @@ async function refreshTogether(): Promise<void> {
   if (isDesktop()) renderMenu(); // menüdeki "x kişi aktif" yazısı güncel kalsın
 }
 
+/** Boşta bekleyen zamanlayıcıdaki gaz mesajını (giriş/çıkıştan sonra) doğru adla yeniden yaz. */
+function refreshIdleHype(): void {
+  if (phase !== "idle") return;
+  hypeMessage = hype.start(userName());
+  const el = document.querySelector(".hype");
+  if (el) el.textContent = hypeMessage; // tamamını yeniden çizme: yazılan süre kaybolmasın
+}
+
 /** Arkadaşlar ekranının verilerini yeniden al; ekrandaysak yeniden çiz. */
 async function refreshFriends(): Promise<void> {
   if (!authUser) return;
   try {
-    if (myProfile === undefined) myProfile = await getMyProfile(authUser.id);
+    if (myProfile === undefined) {
+      myProfile = await getMyProfile(authUser.id);
+      refreshIdleHype(); // ad artık biliniyor
+    }
     if (myProfile) {
       friendsData = await loadFriendsOverview(authUser.id);
       activeFriends = friendsData.friends
@@ -2067,6 +2096,7 @@ window.setInterval(checkBlockStart, 20_000);
 
 render();
 initLanding();
+initPwa(() => renderMenu());
 
 // Açılışta daha önce giriş yapılmış mı bak; sonra giriş/çıkış olunca haberdar ol.
 // Kullanıcı değişmediyse (Supabase arada oturumu sessizce yeniler) ekranı boşuna yeniden çizme.
@@ -2090,6 +2120,7 @@ onAuthChange((user) => {
   myProfile = undefined;
   friendsData = undefined;
   activeFriends = [];
+  refreshIdleHype();
   if (view === "account" || view === "friends") render();
   runSync();
   refreshFriends();

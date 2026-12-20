@@ -1,10 +1,20 @@
 {
+  "id": "/",
   "name": "Gazzla",
   "short_name": "Gazzla",
+  "description": "Arkadaşlarınla birlikte çalışma zamanlayıcısı: projeler, hedefler, program ve Gazzla AI.",
+  "lang": "tr",
+  "dir": "ltr",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#0b0f1a",
   "theme_color": "#0b0f1a",
+  "categories": [
+    "education",
+    "productivity"
+  ],
   "icons": [
     {
       "src": "/icons/icon-192.png",

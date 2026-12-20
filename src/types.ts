@@ -22,7 +22,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  userName: "Ahmet",
+  userName: "", // artık kullanılmıyor: ad giriş yapan hesaptan gelir (main.ts → userName())
   dailyGoalMin: 180,
   weeklyGoalMin: 900, // 15 saat
   fixedDurations: false,

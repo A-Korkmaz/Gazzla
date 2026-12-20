@@ -38,7 +38,9 @@ Canlı site: https://gazzla-08t7.netlify.app/ — Netlify, GitHub `main` dalına
 | `netlify/functions/geo.mjs` | Netlify Function `/api/geo`: `context.geo` ülke kodunu `GEO_SECRET` ile imzalayıp fiş verir ("TR.exp.imza", 6 saat). IP hiçbir yere gitmez |
 | `vite.config.ts` | Yalnız dev: `/api/gazzla-ai/*` isteklerini Supabase fonksiyonunun `handle()`'ına verir. Anahtarlar `.env.local`'de |
 | `public/gizlilik.html` | Gizlilik sayfası (düz HTML, Türkçe + kısa İngilizce). Google izin ekranındaki privacy policy bağlantısı buraya gider; veri kullanımı değişirse güncelle |
-| `public/manifest.webmanifest` | PWA bilgisi (ad, renkler, simgeler). Service worker **yok** |
+| `public/manifest.webmanifest` | PWA bilgisi (ad, renkler, simgeler, `standalone`, dikey) |
+| `public/sw.js` | Service worker: sayfa önce ağ/sonra önbellek, `/assets/` önce önbellek; başka sitelere (Supabase, Google, AI) dokunmaz. Değişince `CACHE` sürümünü artır |
+| `src/pwa.ts` | SW kaydı (yalnız derlenmiş sitede), menüdeki "Telefona yükle" (Android: tarayıcının kurulum penceresi, iPhone: Paylaş → Ana Ekrana Ekle adımları) |
 | `public/logo.svg`, `public/icons/` | Logo (favicon + üst çubuk/menü) ve PNG simgeler: 192, 512, maskable-512 (logo küçültülmüş), apple-touch-icon 180 (köşesiz). PNG'ler logo.svg'den Edge headless ile üretildi; logo değişirse yeniden üret |
 
 ## Önemli kararlar
@@ -84,6 +86,8 @@ Canlı site: https://gazzla-08t7.netlify.app/ — Netlify, GitHub `main` dalına
     `gemini-flash-lite-latest` dener (25 sn cevapsız → sıradaki; akış 45 sn durursa "yarıda kesildi").
   - pdf.js arka plandaki sekmede sayfa çizemiyor (requestAnimationFrame durur): okuma sırasında sekme önde olmalı.
 - Giriş **zorunlu değil**; uygulama girişsiz de çalışır.
+- Gaz mesajlarındaki hitap adı **giriş yapan hesaptan** gelir (`main.ts` → `userName()`: Gazzla kullanıcı adı,
+  yoksa e-postanın @ öncesi); girişsizse ad yazılmaz. `settings.userName` artık kullanılmıyor (eskiden herkese "Ahmet" kaydediliyordu).
 - Kayıtların asıl yeri cihaz (localStorage); giriş yapılmışsa arka planda Supabase'e eşitlenir.
 - **Proje adları arkadaşlardan gizli.** Arkadaşlar seans satırlarını okuyamaz; sadece `friend_totals()`
   fonksiyonundan toplam süreleri ve `presence` tablosundan "çalışıyor/arada/duraklattı" durumunu görür.
@@ -141,7 +145,7 @@ Canlı site: https://gazzla-08t7.netlify.app/ — Netlify, GitHub `main` dalına
    (değerler `.env.local`'de); (d) Netlify → Environment variables → `GEO_SECRET` (aynı değer);
    (e) Groq konsolu → Data Controls → Zero Data Retention aç. Sonra `main`'e birleştir (timetable işi de çıkar),
    canlıda Ahmet'in hesabıyla test (ülke CH → `excerpts`). Sonra: Drive klasörü → yalnız Groq (2. aşama).
-2. Çevrimdışı çalışma (service worker) — simgeler hazır (2026-11-27), telefona kurulunca logolu görünür
+2. ~~Çevrimdışı çalışma / telefona kurulum~~ — bitti (2026-12-20): `sw.js`, `pwa.ts`, çentik boşlukları (safe-area)
 3. Ayarlar ekranı (isim, sabit süreler)
 4. Hedefin gerisinde kalınca hatırlatma bildirimi (uyku saatine kalan süre < kalan hedefin 2 katı)
 
