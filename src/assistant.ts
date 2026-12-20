@@ -14,6 +14,15 @@
 // main.ts'teki ortak şeyleri bir "ctx" nesnesiyle alıyoruz (timetableView.ts'teki gibi).
 
 import { toast } from "./effects";
+import { LANG, LOCALE, t as T } from "./i18n";
+
+/** Modelin cevap dili (sistem komutları Türkçe yazılı; model kullanıcının seçtiği dilde cevap verir). */
+const AI_LANG = LANG === "en" ? "İngilizce" : LANG === "de" ? "Almanca" : "Türkçe";
+function langRule(): string {
+  if (LANG === "tr") return "";
+  const name = LANG === "en" ? "English" : "German (Deutsch)";
+  return `IMPORTANT: The app is set to ${name}. Always reply in ${name} (unless the user clearly writes in another language). Tool arguments stay as specified.`;
+}
 import { aiFetch, loadStatus, spent, statusNow } from "./aiApi";
 import { extractPages, pickContext } from "./extract";
 import {
@@ -221,7 +230,8 @@ function toolRules(): string {
 function systemPrompt(ctx: AssistantCtx): string {
   return [
     "Sen Gazzla AI'sın: Gazzla adlı çalışma zamanlayıcısının yapay zeka asistanı.",
-    "Kullanıcıya Türkçe, samimi, kısa ve gaz veren bir dille çalışma koçluğu yap: plan, motivasyon, odak, çalışma teknikleri.",
+    `Kullanıcıya ${AI_LANG}, samimi, kısa ve gaz veren bir dille çalışma koçluğu yap: plan, motivasyon, odak, çalışma teknikleri.`,
+    langRule(),
     "Cevapların kısa olsun (genelde birkaç cümle ya da kısa bir liste). Tablo kullanma. Emoji az kullan.",
     "Hangi şirketin ya da hangi dil modelinin olduğunu asla söyleme, tahmin de ettirme. Sorulursa sadece",
     "\"Ben Gazzla AI'yım, Gazzla'nın yapay zeka asistanıyım\" de.",
@@ -371,7 +381,7 @@ function nextDateOf(weekday: number, startMin: number): string {
 function whenText(b: Block): string {
   if (b.date) {
     const [y, m, d] = b.date.split("-").map(Number);
-    return new Date(y, m - 1, d).toLocaleDateString("tr-TR", { weekday: "short", day: "numeric", month: "short" });
+    return new Date(y, m - 1, d).toLocaleDateString(LOCALE, { weekday: "short", day: "numeric", month: "short" });
   }
   return `Her ${DAY_NAMES[b.weekday ?? 0].toLocaleLowerCase("tr")}`;
 }
@@ -550,7 +560,7 @@ function bubbleHtml(m: Msg, i: number): string {
   const body = text || m.proposal || m.session ? text : typing;
   const img = m.image ? `<img class="ai-msg-img" src="${m.image}" alt="Eklenen görsel" />` : "";
   return `<div class="ai-msg ${m.role} ${m.error ? "error" : ""} ${m.proposal || m.session ? "has-plan" : ""}" data-i="${i}">
-      ${img}${body}${m.proposal ? proposalHtml(m.proposal, i) : ""}${m.session ? sessionHtml(m.session, i) : ""}
+      ${img}<div class="ai-text" data-no-i18n>${body}</div>${m.proposal ? proposalHtml(m.proposal, i) : ""}${m.session ? sessionHtml(m.session, i) : ""}
     </div>`;
 }
 
@@ -565,7 +575,7 @@ function messagesHtml(): string {
       <div class="ai-empty">
         <p class="muted">${intro}</p>
         <div class="ai-suggest">
-          ${list.map((s) => `<button class="small ghost" data-suggest="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join("")}
+          ${list.map((s) => `<button class="small ghost" data-suggest="${escapeHtml(T(s))}">${escapeHtml(T(s))}</button>`).join("")}
         </div>
       </div>`;
   }
@@ -795,7 +805,7 @@ function historyHtml(): string {
           <li class="${c.id === current[mode].id ? "on" : ""}">
             <button type="button" class="ai-history-open" data-chat-open="${c.id}">
               <span class="ai-history-title">${escapeHtml(c.title || "Sohbet")}</span>
-              <span class="muted">${new Date(c.updatedAt).toLocaleDateString("tr-TR", { day: "numeric", month: "short" })} · ${c.msgs.length} mesaj</span>
+              <span class="muted">${new Date(c.updatedAt).toLocaleDateString(LOCALE, { day: "numeric", month: "short" })} · ${c.msgs.length} mesaj</span>
             </button>
             <button type="button" class="icon ai-mat-del" data-chat-del="${c.id}" title="Sil" aria-label="Sohbeti sil">×</button>
           </li>`,
@@ -1054,11 +1064,11 @@ export function renderAssistant(ctx: AssistantCtx): void {
       } else if (btn.dataset.folderDel) {
         const f = btn.dataset.folderDel;
         const list = (materialsNow() ?? []).filter((x) => x.folder === f);
-        if (list.length && confirm(`"${f}" klasörü (${list.length} dosya) bu cihazdan silinsin mi?`))
+        if (list.length && confirm(T(`"{f}" klasörü ({n} dosya) bu cihazdan silinsin mi?`, { f, n: list.length })))
           Promise.all(list.map((x) => removeMaterial(x.id))).then(refreshMats);
       } else if (btn.dataset.matDel) {
         const m = materialsNow()?.find((x) => x.id === btn.dataset.matDel);
-        if (m && confirm(`"${m.name}" bu cihazdan silinsin mi?`)) removeMaterial(m.id).then(refreshMats);
+        if (m && confirm(T(`"{f}" bu cihazdan silinsin mi?`, { f: m.name }))) removeMaterial(m.id).then(refreshMats);
       }
     });
 
@@ -1173,7 +1183,8 @@ function studySystemPrompt(names: string[], viaExcerpts = false): string {
         : `Kullanıcının yüklediği materyaller son mesaja ekli, sırasıyla: ${names.map((n, i) => `${i + 1}) ${n}`).join(", ")}.`
       : "Şu an ekli materyal yok; genel bilginle cevap ver, gerekirse materyal eklemesini öner.",
     "Materyale dayanıyorsan kaynağı kısaca belirt (dosya adı, sayfa ya da soru numarası). Materyalde yoksa bunu söyle, sonra genel bilginle cevapla.",
-    "Kullanıcıyla Türkçe konuş. Materyal Almanca ya da İngilizce olabilir; önemli terimlerin orijinalini parantezde ver.",
+    `Kullanıcıyla ${AI_LANG} konuş. Materyal başka bir dilde olabilir; önemli terimlerin orijinalini parantezde ver.`,
+    langRule(),
     "Formülleri LaTeX kullanmadan, düz yazı ve Unicode ile yaz (x², xₙ, √, ∫, ∑, ∂, ≤, ≠, →, ∞, α, λ). Tablo kullanma.",
     "Kısa başlıklar, maddeler ve **kalın** kullanabilirsin. Gereksiz uzatma.",
     "Hangi şirketin ya da hangi dil modelinin olduğunu asla söyleme; sorulursa \"Ben Gazzla Ders Asistanıyım\" de.",
@@ -1455,7 +1466,7 @@ function stopRec(discard: boolean): void {
 // Tarayıcının kendi sesleri (Edge'de "Microsoft ... Online (Natural)" Türkçe sesler çok iyi).
 
 function turkishVoice(): SpeechSynthesisVoice | undefined {
-  const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("tr"));
+  const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(LANG));
   return voices.find((v) => /natural|online/i.test(v.name)) ?? voices[0];
 }
 
@@ -1469,7 +1480,7 @@ function speak(text: string, ctx: AssistantCtx): void {
   if (!clean) return;
   stopSpeaking();
   const u = new SpeechSynthesisUtterance(clean);
-  u.lang = "tr-TR";
+  u.lang = LOCALE;
   const v = turkishVoice();
   if (v) u.voice = v;
   u.rate = 1.05;

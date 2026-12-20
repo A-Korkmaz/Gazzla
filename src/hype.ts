@@ -1,6 +1,8 @@
 // Gaz mesajları. {ad} yerine kullanıcının adı yazılır.
 // İstediğin kadar ekleyip çıkarabilirsin.
 
+import { t } from "./i18n";
+
 const START = [
   "Gazzla {ad}! Bu seans senin.",
   "Telefon kenara, odak sende.",
@@ -43,7 +45,7 @@ const BREAK_OVER = [
 ];
 
 function pick(list: string[], name: string): string {
-  const msg = list[Math.floor(Math.random() * list.length)];
+  const msg = t(list[Math.floor(Math.random() * list.length)]); // EN/DE çevirisi (ad yerleşmeden önce)
   if (name) return msg.replaceAll("{ad}", name);
   // Ad bilinmiyorsa (giriş yok) "{ad}"ı boşluğuyla birlikte at: "Helal {ad}!" → "Helal!"
   return msg.replace(/ ?\{ad\}/g, "");

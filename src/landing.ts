@@ -3,6 +3,7 @@
 // - Telefona kurulmuş (ana ekrandan açılan) uygulamada hiç kendiliğinden açılmaz.
 // - Üst çubuktaki logoya tıklayınca ya da adrese ?tanitim eklenince yeniden açılır.
 import "./landing.css";
+import { bindLangPicker, langPickerHtml } from "./i18n";
 
 const SEEN_KEY = "gazzla.seenLanding";
 
@@ -87,7 +88,10 @@ function landingHtml(): string {
       <a href="#lp-features">Özellikler</a>
       <a href="#lp-how">Nasıl çalışır</a>
     </div>
-    <button class="lp-btn small" data-lp-open>Uygulamayı aç</button>
+    <div class="lp-nav-right">
+      ${langPickerHtml("lp-lang")}
+      <button class="lp-btn small" data-lp-open>Uygulamayı aç</button>
+    </div>
   </nav>
 
   <section class="lp-hero">
@@ -218,6 +222,7 @@ export function openLanding(): void {
   document.body.appendChild(root);
   document.body.classList.add("lp-open");
 
+  bindLangPicker(root);
   root.querySelectorAll("[data-lp-open]").forEach((b) =>
     b.addEventListener("click", () => closeLanding()),
   );

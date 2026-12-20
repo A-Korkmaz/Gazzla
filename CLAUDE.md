@@ -24,6 +24,7 @@ Canlı site: https://gazzla-08t7.netlify.app/ — Netlify, GitHub `main` dalına
 | `src/friends.ts` | Kullanıcı adı, arkadaşlık istekleri, arkadaş süreleri, "şu an çalışıyor" (presence) |
 | `src/landing.ts`, `src/landing.css` | Giriş (tanıtım) sayfası: uygulamanın üstünde tam ekran katman. İlk ziyarette açılır, "Uygulamayı aç" deyince `gazzla.seenLanding` kaydedilir; kurulu PWA'da açılmaz; üst çubuktaki logo ya da `?tanitim` ile yeniden açılır |
 | `src/hype.ts`, `src/effects.ts` | Gaz mesajları; konfeti, toast, ses |
+| `src/i18n.ts`, `src/lang/en.ts`, `src/lang/de.ts` | Dil desteği (TR/EN/DE). Koddaki Türkçe yazı = anahtar; `MutationObserver` DOM'daki yazıları ve placeholder/title/aria-label'ı sözlükten çevirir, sayılı/adlı yazılar `*_PATTERNS` (regex) ile. Kodda `t("...{x}...", {x})` (kelime sırası farklı cümleler, DOM dışı yazılar). `data-no-i18n` = çevirme (AI cevapları). Seçim `gazzla.lang` (yoksa tarayıcı dili), değişince sayfa yenilenir. Seçici: Hesap sayfası + tanıtım üst çubuğu |
 | `src/util.ts` | Ortak küçük yardımcılar: `escapeHtml`, `formatMinutes`, `projectColor`, `clockText` |
 | `src/timetable.ts` | Program (timetable) verisi: `Block` tipi, localStorage (`gazzla.timetable`, bekleyenler `gazzla.pendingTimetable`), hafta/gün hesapları, çakışan blokların şeritlere dizilmesi |
 | `src/gcal.ts` | Google Calendar: bağlanma (Google Identity Services, kod akışı), "Gazzla" takvimiyle iki yönlü eşitleme, öbür takvimleri okuma (önbellek `gazzla.gcalExternal`, durum `gazzla.gcal`). `GOOGLE_CLIENT_ID` boşsa Google bölümü gizli |
@@ -85,6 +86,10 @@ Canlı site: https://gazzla-08t7.netlify.app/ — Netlify, GitHub `main` dalına
   - Gemini o gün çok yoğundu (503): sunucu sırayla `GEMINI_MODEL` → `gemini-flash-latest` → en yeni 3 flash →
     `gemini-flash-lite-latest` dener (25 sn cevapsız → sıradaki; akış 45 sn durursa "yarıda kesildi").
   - pdf.js arka plandaki sekmede sayfa çizemiyor (requestAnimationFrame durur): okuma sırasında sekme önde olmalı.
+- **Dil desteği** (2026-12-20): Türkçe asıl dil, İngilizce ve Almanca (İsviçre yazımı, "du") ek. Yeni arayüz yazısı
+  eklenince `src/lang/en.ts` ve `de.ts`'e de eklenmeli (yoksa o yazı Türkçe kalır). AI sistem talimatları Türkçe kalır,
+  `langRule()` cevabı seçilen dilde istiyor. Birimler `util.ts`'te (`sa/dk`, `h/min`, `Std/Min`), tarih/saat `LOCALE`.
+  Proje adları, kullanıcı adları ve AI cevapları çevrilmez.
 - Giriş **zorunlu değil**; uygulama girişsiz de çalışır.
 - **Süresiz seans** (süre seçicinin altındaki "Süresiz başla", `openEnded`): içeride 12 saatlik geri sayım, ekranda
   geçen süre ileri sayılır, halka saatte bir dolar; "Bitir ✓" = normal bitiş (konfeti, hedef mesajı). Arkadaşlara

@@ -1,6 +1,7 @@
 // Uygulamanın giriş noktası: ekranı çizer ve düğmeleri bağlar.
 // Akış: süre gir → çalış → bitince ara mı, yeni seans mı?
 
+import { bindLangPicker, langPickerHtml, LOCALE, startI18n, t, tr } from "./i18n";
 import "./style.css";
 import { initLanding } from "./landing";
 import { canOfferInstall, initPwa, promptInstall } from "./pwa";
@@ -174,7 +175,7 @@ function notify(message: string): void {
   toast(message);
   // Sekme arka plandaysa sistem bildirimi de gönder.
   if (document.hidden && "Notification" in window && Notification.permission === "granted") {
-    new Notification("Gazzla", { body: message });
+    new Notification("Gazzla", { body: tr(message) });
   }
 }
 
@@ -731,9 +732,9 @@ function updateDurationUi(): void {
   if (goal > 0) {
     if (done >= goal) goalText = `${ico(ICONS.flame)} Günlük hedef zaten cepte, bu seans bonus`;
     else if (done + min >= goal) goalText = `${ico(ICONS.check)} Bu seansla günlük hedefin tamam`;
-    else goalText = `Bitince günlük hedefin <b>%${Math.round(((done + min) / goal) * 100)}</b>'i dolacak`;
+    else goalText = t("Bitince günlük hedefin <b>%{p}</b>'i dolacak", { p: Math.round(((done + min) / goal) * 100) });
   }
-  hint.innerHTML = `<span>${ico(ICONS.clock)} <b>${endText}</b>'de bitiyor</span>${goalText ? `<span>${goalText}</span>` : ""}`;
+  hint.innerHTML = `<span>${ico(ICONS.clock)} ${t("<b>{time}</b>'de bitiyor", { time: endText })}</span>${goalText ? `<span>${goalText}</span>` : ""}`;
 }
 
 function bindDuration(): void {
@@ -1132,7 +1133,7 @@ function syncStatusText(): string {
   if (syncState === "syncing") return "☁️ Eşitleniyor...";
   if (syncState === "error") return `⚠️ Eşitlenemedi: ${escapeHtml(syncError ?? "")}`;
   if (lastSyncAt) {
-    const time = new Date(lastSyncAt).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+    const time = new Date(lastSyncAt).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
     return `✅ Kayıtlar hesabında (son eşitleme ${time})`;
   }
   return "☁️ Henüz eşitlenmedi.";
@@ -1235,8 +1236,8 @@ function updateTogetherLine(): void {
 
   const parts: string[] = [];
   if (working.length)
-    parts.push(`🔥 ${iAmWorking ? "Şu an seninle çalışıyor" : "Şu an çalışıyor"}: ${working.join(", ")}${iAmWorking ? "" : " · sen de katıl!"}`);
-  if (resting.length) parts.push(`☕ Arada: ${resting.join(", ")}`);
+    parts.push(`🔥 ${iAmWorking ? t("Şu an seninle çalışıyor") : t("Şu an çalışıyor")}: ${working.join(", ")}${iAmWorking ? "" : ` · ${t("sen de katıl!")}`}`);
+  if (resting.length) parts.push(`☕ ${t("Arada")}: ${resting.join(", ")}`);
   el.innerHTML = parts.join("<br>");
 
   // Bilgisayardaki sağ sütun kartı: her arkadaş ayrı satırda, durumuyla.
@@ -1532,7 +1533,17 @@ function nameCardHtml(): string {
     </section>`;
 }
 
+/** Hesap sayfasında dil seçimi kartı. */
+function langCardHtml(): string {
+  return `
+    <section class="card account">
+      <div class="card-title">Dil · Language · Sprache</div>
+      ${langPickerHtml()}
+    </section>`;
+}
+
 function bindNameCard(): void {
+  bindLangPicker(app);
   document.querySelector("#name-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.querySelector<HTMLInputElement>("#name-input")!;
@@ -1568,6 +1579,7 @@ function renderAccount(): void {
       ${headerHtml()}
       ${back}
       ${nameCardHtml()}
+      ${langCardHtml()}
       <section class="card account">
         <div class="card-title">Hesap</div>
         <p>Giriş yapıldı: <strong>${escapeHtml(authUser.email)}</strong></p>
@@ -1593,6 +1605,7 @@ function renderAccount(): void {
       ${headerHtml()}
       ${back}
       ${nameCardHtml()}
+      ${langCardHtml()}
       <section class="card account">
         <div class="card-title">${signup ? "Hesap oluştur" : "Giriş yap"}</div>
         <p class="muted small-note">Giriş zorunlu değil; arkadaşlarınla ilerlemeyi paylaşmak için gerekecek.</p>
@@ -1855,7 +1868,7 @@ function renderStats(): void {
 
   const sub =
     weekTotal > 0
-      ? `Haftalık hedefinin <b>%${weekPct}</b>'i tamam${weekPct >= 100 ? " — helal! 🎉" : ". Devam!"}`
+      ? t("Haftalık hedefinin <b>%{p}</b>'i tamam", { p: weekPct }) + (weekPct >= 100 ? ` — ${t("helal!")} 🎉` : `. ${t("Devam!")}`)
       : "Bu hafta henüz seans yok. İlk seansla grafiği doldur!";
 
   const projectRows = rows.length
@@ -1957,7 +1970,7 @@ function goalEditorHtml(key: string, currentMin: number, unit: "dk" | "sa", pres
 
 function remainingText(done: number, goal: number, met: boolean): string {
   if (goal <= 0) return "";
-  if (met) return `Hedef tamam, <b>+${formatMinutes(done - goal)}</b> bonus`;
+  if (met) return t("Hedef tamam, <b>+{m}</b> bonus", { m: formatMinutes(done - goal) });
   return `Hedefe <b>${formatMinutes(goal - done)}</b> kaldı`;
 }
 
@@ -1977,7 +1990,7 @@ function renderGoals(): void {
   let sub: string;
   if (dailyMet && weeklyMet) sub = "Bugünün ve haftanın hedefi cepte. Gerisi bonus! 🏆";
   else if (dailyMet) sub = "Bugünkü hedef tamam 🎯 Haftalık hedef için böyle devam.";
-  else if (daily.done > 0) sub = `İyi gidiyorsun! Bugün için <b>${formatMinutes(daily.goal - daily.done)}</b> daha.`;
+  else if (daily.done > 0) sub = t("İyi gidiyorsun! Bugün için <b>{m}</b> daha.", { m: formatMinutes(daily.goal - daily.done) });
   else sub = "Bugün henüz başlamadın. Bir seans, ve çubuklar dolmaya başlar.";
 
   const tile = (kind: "daily" | "weekly") => {
@@ -2043,14 +2056,14 @@ function renderGoals(): void {
 
   app.innerHTML = `
     ${headerHtml()}
-    ${pageHeadHtml("Hedefler", dailyMet ? `Bugün <span class="grad-text">kazandın.</span>` : `Hedefine <span class="grad-text">%${Math.round(dailyPct)}</span> yakınsın.`, sub)}
+    ${pageHeadHtml("Hedefler", dailyMet ? t(`Bugün <span class="grad-text">kazandın.</span>`) : t(`Hedefine <span class="grad-text">%{p}</span> yakınsın.`, { p: Math.round(dailyPct) }), sub)}
     <section class="goal-tiles">
       ${tile("daily")}
       ${tile("weekly")}
     </section>
     <section class="insights">
       <div class="insight"><span>🔥</span><div><b>${streak} gün</b><small>üst üste günlük hedef</small></div></div>
-      <div class="insight"><span>📅</span><div><b>${weeklyMet ? "Tamam!" : `${formatMinutes(perDay)}/gün`}</b><small>${weeklyMet ? "haftalık hedef cepte" : `kalan ${daysLeft} günde haftalık hedef için`}</small></div></div>
+      <div class="insight"><span>📅</span><div><b>${weeklyMet ? "Tamam!" : `${formatMinutes(perDay)}/gün`}</b><small>${weeklyMet ? "haftalık hedef cepte" : t("kalan {n} günde haftalık hedef için", { n: daysLeft })}</small></div></div>
     </section>
     <section class="card">
       <div class="card-head">
@@ -2222,6 +2235,7 @@ function checkBlockStart(): void {
 }
 window.setInterval(checkBlockStart, 20_000);
 
+startI18n(); // önce çevirmen: sonra çizilen her şey seçilen dilde görünür
 render();
 initLanding();
 initPwa(() => renderMenu());

@@ -1,4 +1,5 @@
 // Birkaç dosyanın ortak kullandığı küçük yardımcılar (eskiden main.ts içindeydi).
+import { LANG } from "./i18n";
 
 export function escapeHtml(text: string): string {
   return text
@@ -8,12 +9,16 @@ export function escapeHtml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
+// Süre kısaltmaları dile göre ("1 sa 20 dk" / "1 h 20 min" / "1 Std 20 Min").
+const UNITS = LANG === "en" ? ["h", "min"] : LANG === "de" ? ["Std", "Min"] : ["sa", "dk"];
+
 export function formatMinutes(min: number): string {
   const total = Math.round(min);
   const h = Math.floor(total / 60);
   const m = total % 60;
-  if (h === 0) return `${m} dk`;
-  return m === 0 ? `${h} sa` : `${h} sa ${m} dk`;
+  const [H, M] = UNITS;
+  if (h === 0) return `${m} ${M}`;
+  return m === 0 ? `${h} ${H}` : `${h} ${H} ${m} ${M}`;
 }
 
 /** Proje adından sabit bir renk (her proje hep aynı renkte görünsün). */

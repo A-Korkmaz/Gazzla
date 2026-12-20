@@ -763,3 +763,13 @@ body.lp-open {
   }
   .lp-reveal { opacity: 1; transform: none; }
 }
+
+.lp-nav-right { display: flex; align-items: center; gap: 10px; }
+.lp-lang .lang-opt { padding: 5px 10px; font-size: 12px; }
+.lp-nav-right .lp-btn { white-space: nowrap; }
+@media (max-width: 520px) {
+  .lp-nav { gap: 8px; }
+  .lp-nav-right { gap: 6px; }
+  .lp-lang .lang-opt { padding: 4px 7px; font-size: 11px; }
+  .lp-nav-right .lp-btn.small { padding: 9px 13px; font-size: 13px; }
+}

@@ -4,6 +4,7 @@
 // main.ts'teki ortak şeyleri (ekranı yeniden çizmek, üst çubuk, eşitleme) bir "ctx" nesnesiyle alıyoruz.
 // C++ benzetmesi: fonksiyona referans olarak geçirilen bir struct; içinde birkaç fonksiyon işaretçisi var.
 
+import { LOCALE, t } from "./i18n";
 import { toast } from "./effects";
 import { dayKey, GENERAL, loadSubjects, statsBySubject } from "./storage";
 import {
@@ -66,7 +67,7 @@ function weekTitle(): string {
   if (weekOffset === -1) return "Geçen hafta";
   const first = dayOfWeek(0);
   const last = dayOfWeek(6);
-  const fmt = (d: Date) => d.toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
+  const fmt = (d: Date) => d.toLocaleDateString(LOCALE, { day: "numeric", month: "short" });
   return `${fmt(first)} – ${fmt(last)}`;
 }
 
@@ -107,8 +108,8 @@ export function renderTimetable(ctx: TimetableCtx): void {
   if (blocks.length === 0 && !anyExt) sub = "Boş bir saate dokunarak ilk bloğunu ekle. Dersler, çalışma saatleri, hepsi burada.";
   else if (plannedTotal === 0) sub = "Bu hafta hiç çalışma bloğu yok. Boş bir saate dokun, bir tane koy!";
   else if (weekOffset === 0)
-    sub = `Bu hafta <b>${formatMinutes(plannedTotal)}</b> çalışma planladın, <b>${formatMinutes(Math.floor(doneTotal))}</b> yaptın.`;
-  else sub = `Bu haftada <b>${formatMinutes(plannedTotal)}</b> çalışma planlı.`;
+    sub = t("Bu hafta <b>{plan}</b> çalışma planladın, <b>{done}</b> yaptın.", { plan: formatMinutes(plannedTotal), done: formatMinutes(Math.floor(doneTotal)) });
+  else sub = t("Bu haftada <b>{plan}</b> çalışma planlı.", { plan: formatMinutes(plannedTotal) });
 
   const desktop = ctx.isDesktop();
   const shownDays = desktop ? [0, 1, 2, 3, 4, 5, 6] : [phoneDay];
@@ -256,7 +257,7 @@ function googleCardHtml(ctx: TimetableCtx): string {
       <button type="button" class="small primary" id="gcal-connect">Google Calendar'ı bağla</button>`;
   } else {
     const when = g.lastSync
-      ? new Date(g.lastSync).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })
+      ? new Date(g.lastSync).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" })
       : undefined;
     const state = g.busy
       ? "Eşitleniyor…"
@@ -390,7 +391,7 @@ function bind(ctx: TimetableCtx, fromH: number): void {
   q("#gcal-disconnect")?.addEventListener("click", async () => {
     const userId = ctx.userId();
     if (!userId) return;
-    if (!confirm("Google Calendar bağlantısı kesilsin mi? Google'daki \"Gazzla\" takvimi silinmez, istersen Google'dan kendin silebilirsin."))
+    if (!confirm(t("Google Calendar bağlantısı kesilsin mi? Google'daki \"Gazzla\" takvimi silinmez, istersen Google'dan kendin silebilirsin.")))
       return;
     try {
       await disconnectGoogle(userId);
@@ -406,7 +407,7 @@ function bind(ctx: TimetableCtx, fromH: number): void {
 
 function openExtModal(ctx: TimetableCtx, e: ExtEvent): void {
   const project = e.allDay ? undefined : matchProject(e.title);
-  const date = new Date(e.date + "T12:00").toLocaleDateString("tr-TR", { weekday: "long", day: "numeric", month: "long" });
+  const date = new Date(e.date + "T12:00").toLocaleDateString(LOCALE, { weekday: "long", day: "numeric", month: "long" });
   ctx.modalRoot.innerHTML = `
     <div class="modal-backdrop">
       <div class="modal card tt-modal">
@@ -417,8 +418,8 @@ function openExtModal(ctx: TimetableCtx, e: ExtEvent): void {
             <div class="muted small-note">${date} · ${e.allDay ? "tüm gün" : `${clockText(e.start)}–${clockText(e.end)}`}</div>
           </div>
         </div>
-        <p class="muted ext-note">Google Calendar'daki <b>${escapeHtml(e.calendar)}</b> takviminden.
-          ${project ? `Adı <b>${escapeHtml(project)}</b> projesiyle aynı, o yüzden planına sayılıyor.` : "Gazzla bunu sadece gösteriyor, değiştirmiyor."}</p>
+        <p class="muted ext-note">${t("Google Calendar'daki <b>{cal}</b> takviminden.", { cal: escapeHtml(e.calendar) })}
+          ${project ? t("Adı <b>{p}</b> projesiyle aynı, o yüzden planına sayılıyor.", { p: escapeHtml(project) }) : t("Gazzla bunu sadece gösteriyor, değiştirmiyor.")}</p>
         <div class="row">
           ${e.link ? `<a class="btn-link secondary" href="${escapeHtml(e.link)}" target="_blank" rel="noopener">Google'da aç</a>` : ""}
           <button type="button" class="secondary" id="ext-close">Kapat</button>
