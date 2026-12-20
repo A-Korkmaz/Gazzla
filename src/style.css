@@ -3031,24 +3031,47 @@ a.btn-link:hover { background: rgba(255, 255, 255, 0.1); }
   input, select, textarea { font-size: max(16px, 1em); }
 }
 
-/* ---------- Süresiz başla düğmesi (süre seçicinin altında) ---------- */
-button.open-start {
-  width: 100%;
-  margin-top: 12px;
+/* ---------- Süresiz başla (süre seçicinin altında, "ya da" çizgisiyle) ---------- */
+.open-or {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 16px;
-  border: 1px dashed rgba(129, 140, 248, 0.45);
-  background: var(--accent-soft);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
+  gap: 10px;
+  margin: 14px 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
-button.open-start:hover { border-style: solid; }
-button.open-start .ico { width: 22px; height: 22px; color: var(--accent); flex: none; }
+.open-or::before,
+.open-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border), transparent);
+}
+button.open-start {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 auto;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+button.open-start .ico { width: 17px; height: 17px; color: var(--accent); display: inline-flex; }
 button.open-start .ico svg { width: 100%; height: 100%; }
-button.open-start b { display: block; font-size: 15px; }
-button.open-start small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+button.open-start .open-arrow { color: var(--muted); transition: transform 0.2s, color 0.2s; }
+button.open-start:hover {
+  border-color: rgba(129, 140, 248, 0.5);
+  background: var(--accent-soft);
+  box-shadow: 0 0 22px -6px rgba(99, 102, 241, 0.55);
+}
+button.open-start:hover .open-arrow { transform: translateX(3px); color: var(--accent); }

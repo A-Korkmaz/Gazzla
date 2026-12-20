@@ -698,9 +698,11 @@ function durationHtml(): string {
 /** "Süresiz başla" düğmesi: süre seçmeden başlar, kullanıcı bitirince geçen süre kaydedilir. */
 function openStartHtml(): string {
   return `
-    <button type="button" id="open-work" class="open-start">
-      <span class="ico">${ICONS.clock}</span>
-      <span><b>Süresiz başla</b><small>Sen bitirince ne kadar çalıştıysan o kaydedilir</small></span>
+    <div class="open-or"><span>ya da</span></div>
+    <button type="button" id="open-work" class="open-start" title="Süre seçmeden başla; bitirince ne kadar çalıştıysan o kaydedilir">
+      <span class="ico">${ICONS.timer}</span>
+      <span>Süresiz başla</span>
+      <span class="open-arrow">→</span>
     </button>`;
 }
 
