@@ -176,7 +176,7 @@ function landingHtml(): string {
   </section>
 
   <footer class="lp-footer">
-    <span>Gazzla · kendimiz ve arkadaşlarımız için yapıldı</span>
+    <span>Gazzla · Ahmet Emre Korkmaz ve arkadaşları için yapıldı</span>
     <a href="#" data-lp-top>Başa dön ↑</a>
   </footer>`;
 }
