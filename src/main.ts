@@ -33,6 +33,7 @@ import {
   isActive,
   loadActiveFriends,
   loadFriendsOverview,
+  normalizeUsername,
   removeFriendship,
   saveUsername,
   sendFriendRequest,
@@ -44,7 +45,6 @@ import {
 import {
   getCurrentUser,
   onAuthChange,
-  saveDisplayName,
   signIn,
   signOut,
   signUp,
@@ -91,12 +91,11 @@ function localName(): string {
 }
 
 /**
- * Gaz mesajlarında hitap edilen ad. Hesap sayfasından seçilen ad varsa o; yoksa hesabın bilgisinden
- * (Gazzla kullanıcı adı, yoksa e-postanın @ öncesi). Girişsizse bu cihazda seçilen ad ya da boş (adsız mesaj).
+ * Gaz mesajlarında hitap edilen ad. Girişliyse Gazzla kullanıcı adı (Hesap sayfasından değiştirilir),
+ * yoksa e-postanın @ öncesi. Girişsizse bu cihazda seçilen ad ya da boş (adsız mesaj).
  */
 function userName(): string {
   if (!authUser) return localName();
-  if (authUser.name) return authUser.name; // kullanıcının kendi seçtiği ad, olduğu gibi
   const raw = myProfile?.username || authUser.email.split("@")[0] || "";
   const word = raw.split(/[._\-\d+]+/).find(Boolean) ?? "";
   return word ? word.charAt(0).toLocaleUpperCase("tr") + word.slice(1) : "";
@@ -1364,7 +1363,8 @@ function renderFriends(): void {
           <button class="small primary" type="submit">Ekle</button>
         </form>
         ${outgoing.length ? `<ul class="request-list">${outgoing.map((p) => requestRow(p, "out")).join("")}</ul>` : ""}
-        <p class="muted small-note">Senin kullanıcı adın: <strong>@${escapeHtml(myProfile.username)}</strong> · arkadaşlarına bunu söyle.</p>
+        <p class="muted small-note">Senin kullanıcı adın: <strong>@${escapeHtml(myProfile.username)}</strong> · arkadaşlarına bunu söyle.
+          <button class="small ghost" data-go-account>Değiştir</button></p>
       </section>`;
   }
 
@@ -1381,6 +1381,10 @@ function renderFriends(): void {
     render();
   });
 
+  document.querySelector("[data-go-account]")?.addEventListener("click", () => {
+    view = "account";
+    render();
+  });
   document.querySelector("#username-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.querySelector<HTMLInputElement>("#username-input")!;
@@ -1448,16 +1452,34 @@ window.setInterval(() => {
 
 // ---------- Hesap ekranı ----------
 
-/** Hesap sayfasındaki "Adın" kartı: gaz mesajlarında sana nasıl seslenilsin. */
+/**
+ * Hesap sayfasının en üstündeki ad kartı.
+ * Girişliyse: Gazzla kullanıcı adı (arkadaşlar seni bununla görür/bulur, gaz mesajları da bunu kullanır).
+ * Girişsizse: kullanıcı adı olamaz (hesap yok); sadece bu cihazdaki hitap adı.
+ */
 function nameCardHtml(): string {
-  const current = authUser ? authUser.name ?? "" : localName();
+  if (authUser) {
+    return `
+    <section class="card account">
+      <div class="card-title">Kullanıcı adın</div>
+      <p class="muted small-note">Arkadaşların seni bu adla görür ve bulur; gaz mesajlarında da sana bununla seslenilir.
+        Arkadaşlıkların ad değişince bozulmaz.</p>
+      <form id="name-form" class="inline-form">
+        <input id="name-input" type="text" maxlength="20" autocomplete="username" autocapitalize="none"
+          placeholder="örn. ahmet_k" value="${escapeHtml(myProfile?.username ?? "")}" />
+        <button type="submit" class="small primary">Kaydet</button>
+      </form>
+      <p class="muted small-note">3-20 karakter: İngilizce harf, rakam ve _.</p>
+    </section>`;
+  }
   return `
     <section class="card account">
       <div class="card-title">Adın</div>
-      <p class="muted small-note">Gaz mesajlarında sana bu adla seslenilir${authUser ? "; hesabına kaydedilir, her cihazda aynı olur" : "; bu cihazda saklanır"}.</p>
+      <p class="muted small-note">Gaz mesajlarında sana bu adla seslenilir; bu cihazda saklanır.
+        Giriş yapınca arkadaşlarının göreceği bir kullanıcı adı seçebilirsin.</p>
       <form id="name-form" class="inline-form">
         <input id="name-input" type="text" maxlength="30" autocomplete="given-name"
-          placeholder="${escapeHtml(userName() || "Adın")}" value="${escapeHtml(current)}" />
+          placeholder="Adın" value="${escapeHtml(localName())}" />
         <button type="submit" class="small primary">Kaydet</button>
       </form>
     </section>`;
@@ -1467,15 +1489,17 @@ function bindNameCard(): void {
   document.querySelector("#name-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const input = document.querySelector<HTMLInputElement>("#name-input")!;
-    const name = input.value.trim().slice(0, 30);
     const btn = document.querySelector<HTMLButtonElement>("#name-form button")!;
     if (authUser) {
+      const userId = authUser.id;
       btn.disabled = true;
-      const error = await saveDisplayName(name);
+      const error = await saveUsername(userId, input.value);
       btn.disabled = false;
       if (error) return toast(error);
-      if (authUser) authUser.name = name || undefined;
+      myProfile = { id: userId, username: normalizeUsername(input.value) };
+      refreshFriends(); // arkadaş listesindeki kendi satırın da yeni adla gelsin
     } else {
+      const name = input.value.trim().slice(0, 30);
       try {
         if (name) localStorage.setItem(LOCAL_NAME_KEY, name);
         else localStorage.removeItem(LOCAL_NAME_KEY);
@@ -1484,7 +1508,7 @@ function bindNameCard(): void {
       }
     }
     hypeMessage = hype.start(userName());
-    toast(userName() ? `Tamam ${userName()}, artık sana böyle sesleneceğim!` : "Ad silindi.");
+    toast(userName() ? `Kaydedildi! Hadi ${userName()}, gazzla 🚀` : "Ad silindi.");
     render();
   });
 }
