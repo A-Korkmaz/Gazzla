@@ -3030,3 +3030,25 @@ a.btn-link:hover { background: rgba(255, 255, 255, 0.1); }
 @media (max-width: 899px) {
   input, select, textarea { font-size: max(16px, 1em); }
 }
+
+/* ---------- Süresiz başla düğmesi (süre seçicinin altında) ---------- */
+button.open-start {
+  width: 100%;
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px dashed rgba(129, 140, 248, 0.45);
+  background: var(--accent-soft);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+button.open-start:hover { border-style: solid; }
+button.open-start .ico { width: 22px; height: 22px; color: var(--accent); flex: none; }
+button.open-start .ico svg { width: 100%; height: 100%; }
+button.open-start b { display: block; font-size: 15px; }
+button.open-start small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }

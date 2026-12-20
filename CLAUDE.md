@@ -86,6 +86,9 @@ Canlı site: https://gazzla-08t7.netlify.app/ — Netlify, GitHub `main` dalına
     `gemini-flash-lite-latest` dener (25 sn cevapsız → sıradaki; akış 45 sn durursa "yarıda kesildi").
   - pdf.js arka plandaki sekmede sayfa çizemiyor (requestAnimationFrame durur): okuma sırasında sekme önde olmalı.
 - Giriş **zorunlu değil**; uygulama girişsiz de çalışır.
+- **Süresiz seans** (süre seçicinin altındaki "Süresiz başla", `openEnded`): içeride 12 saatlik geri sayım, ekranda
+  geçen süre ileri sayılır, halka saatte bir dolar; "Bitir ✓" = normal bitiş (konfeti, hedef mesajı). Arkadaşlara
+  "X dk kaldı" yerine sadece "çalışıyor" görünür (kalan > 600 dk ise). Hazır süreler (15…90) bilerek korunuyor.
 - Tek ad = **Gazzla kullanıcı adı** (`profiles.username`): Hesap sayfasının en üstündeki kartta (ya da Arkadaşlar →
   "Değiştir") değiştirilir; arkadaşlar bu adı görür, gaz mesajları da bunu kullanır (`main.ts` → `userName()`, yoksa
   e-postanın @ öncesi). Arkadaşlıklar id'ye bağlı, ad değişince bozulmaz. Girişsizken yalnız cihazdaki hitap adı

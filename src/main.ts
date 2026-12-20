@@ -80,6 +80,10 @@ let editingSubject: string | undefined; // adı değiştirilen ders
 let confirmDelete: string | undefined; // silinmek üzere onay bekleyen ders
 let currentSubject: string | undefined = settings.lastSubject; // en son seçilen ders hatırlanır
 let phaseTotalMs = 0; // şu anki seansın toplam süresi (halkayı doldurmak için)
+// Süresiz seans: "şimdi başlıyorum, bitirince kaydet". İçeride yine geri sayım var ama sınırı çok uzun
+// (OPEN_MAX_MIN); ekranda geçen süre ileri doğru gösterilir, kullanıcı "Bitir"e basınca kaydedilir.
+let openEnded = false;
+const OPEN_MAX_MIN = 12 * 60;
 const LOCAL_NAME_KEY = "gazzla.displayName"; // girişsiz kullanımda bu cihazdaki ad
 
 function localName(): string {
@@ -136,6 +140,22 @@ function formatTime(ms: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** Süresiz seansta geçen süre: "12:34" ya da bir saati geçince "1:02:34". */
+function formatElapsed(ms: number): string {
+  const totalSec = Math.floor(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/** Sayacın ortasındaki yazı: geri sayımda kalan, süresizde geçen süre. */
+function clockNow(remainingMs: number): string {
+  return openEnded ? formatElapsed(phaseTotalMs - remainingMs) : formatTime(remainingMs);
+}
+
 function saveCurrent(kind: Session["kind"], durationMs: number): void {
   if (durationMs < 1000) return; // yanlışlıkla basılanları kaydetme
   addSession({
@@ -160,8 +180,9 @@ function notify(message: string): void {
 
 // ---------- Akış ----------
 
-function startPhase(kind: "work" | "break", minutes: number): void {
+function startPhase(kind: "work" | "break", minutes: number, open = false): void {
   presetMin = undefined; // asistanın ayarladığı süre bir kez kullanılır
+  openEnded = open;
   phase = kind;
   phaseTotalMs = minutes * 60_000;
   hypeMessage = kind === "work" ? hype.start(userName()) : "Mola zamanı. Kalk, su iç, gözlerini dinlendir.";
@@ -204,12 +225,14 @@ function finishPhase(): void {
     hypeMessage = hype.breakOver(userName());
     notify(hypeMessage);
   }
+  openEnded = false;
   phase = "askNext";
   render();
 }
 
 /** Süre dolmadan elle bitirmek. Geçen kısım yine kaydedilir. */
 function stopEarly(): void {
+  if (openEnded) return finishPhase(); // süresiz seansta "Bitir" = seans tamam (konfeti, hedef mesajı)
   const kind = phase === "break" ? "break" : "work";
   saveCurrent(kind, timer.stop());
   if (authUser) clearPresence(authUser.id);
@@ -239,11 +262,14 @@ function askMinutes(kind: "work" | "break"): void {
 /** Sayaç çalışırken her tik'te sadece değişen yerleri güncelle. */
 function updateRunningView(remainingMs: number): void {
   const clock = document.querySelector("#clock");
-  if (clock) clock.textContent = formatTime(remainingMs);
+  if (clock) clock.textContent = clockNow(remainingMs);
 
   const ring = document.querySelector<SVGCircleElement>("#ring-progress");
   if (ring && phaseTotalMs > 0) {
-    const done = 1 - remainingMs / phaseTotalMs;
+    // Süresizde halka her saat başı yeniden dolar.
+    const done = openEnded
+      ? ((phaseTotalMs - remainingMs) % 3_600_000) / 3_600_000
+      : 1 - remainingMs / phaseTotalMs;
     ring.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - done));
   }
 
@@ -467,14 +493,14 @@ function render(): void {
     renderAssistant(assistantCtx);
   } else if (running) {
     const subtitle =
-      phase === "work" ? escapeHtml(currentSubject ?? "Genel çalışma") : "Ara";
+      (phase === "work" ? escapeHtml(currentSubject ?? "Genel çalışma") : "Ara") + (openEnded ? " · süresiz" : "");
     // .tl = iki sütunlu düzen (bilgisayarda). Telefonda sütunlar yok sayılır (display: contents),
     // kutular CSS'teki "order" ile eski sırasına (hedef kartı en üstte) dizilir.
     app.innerHTML = `
       ${headerHtml()}
       <div class="tl">
         <div class="tl-main">
-          ${ringHtml(formatTime(timer.remainingMs), subtitle, phase as "work" | "break", timer.paused)}
+          ${ringHtml(clockNow(timer.remainingMs), subtitle, phase as "work" | "break", timer.paused)}
           <p id="hype" class="hype">${escapeHtml(
             timer.paused ? "Duraklatıldı. İşini hallet, hemen dön!" : hypeMessage,
           )}</p>
@@ -485,7 +511,7 @@ function render(): void {
                 ? `<button id="resume" class="primary">Devam et ▶</button>`
                 : `<button id="pause" class="secondary">Duraklat ⏸</button>`
             }
-            <button id="stop" class="secondary">Bitir</button>
+            <button id="stop" class="secondary">${openEnded ? "Bitir ✓" : "Bitir"}</button>
           </div>
           <p class="key-hint desk-only">Boşluk tuşu: ${timer.paused ? "devam et" : "duraklat"}</p>
         </div>
@@ -535,6 +561,7 @@ function render(): void {
             <button id="work" class="primary">Gazzla ${ico(ICONS.bolt)}</button>
             ${askingNext ? `<button id="break" class="secondary">Ara ver ☕</button>` : ""}
           </div>
+          ${settings.fixedDurations ? openStartHtml() : ""}
           <p class="key-hint desk-only">Boşluk tuşu: başlat</p>
         </div>
         <aside class="tl-side">
@@ -555,14 +582,21 @@ function render(): void {
           .forEach((c) => c.classList.toggle("selected", c === chip));
       }),
     );
-    document.querySelector("#work")!.addEventListener("click", () => {
+    const pickSubject = () => {
       if (focusSubject) {
         currentSubject = focusSubject; // ders modunda seans her zaman o derse yazılır
       } else {
         settings.lastSubject = currentSubject; // ana ekranda seçim hatırlansın
         saveSettings(settings);
       }
+    };
+    document.querySelector("#work")!.addEventListener("click", () => {
+      pickSubject();
       askMinutes("work");
+    });
+    document.querySelector("#open-work")?.addEventListener("click", () => {
+      pickSubject();
+      startPhase("work", OPEN_MAX_MIN, true);
     });
     document.querySelector("#break")?.addEventListener("click", () => askMinutes("break"));
     // "Programda şimdi" kartı: bloğun projesini seç ve hemen başlat.
@@ -657,7 +691,17 @@ function durationHtml(): string {
       </div>
       <div class="presets">${presets}</div>
       <p id="duration-hint" class="duration-hint"></p>
+      ${openStartHtml()}
     </div>`;
+}
+
+/** "Süresiz başla" düğmesi: süre seçmeden başlar, kullanıcı bitirince geçen süre kaydedilir. */
+function openStartHtml(): string {
+  return `
+    <button type="button" id="open-work" class="open-start">
+      <span class="ico">${ICONS.clock}</span>
+      <span><b>Süresiz başla</b><small>Sen bitirince ne kadar çalıştıysan o kaydedilir</small></span>
+    </button>`;
 }
 
 /** Süreye göre: seçili hazır süre, bitiş saati, hedefe katkı, düğmedeki yazı. */
@@ -1173,6 +1217,7 @@ function presenceText(p: Presence | null): string {
   if (p.paused) return "⏸ duraklattı";
   if (p.kind === "break") return "☕ arada";
   const left = Math.max(1, Math.round((p.endsAt - Date.now()) / 60000));
+  if (left > 600) return "🟢 çalışıyor"; // süresiz seans (seçilebilen en uzun süre 600 dk)
   return `🟢 çalışıyor · ${left} dk kaldı`;
 }
 
