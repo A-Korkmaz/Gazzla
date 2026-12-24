@@ -4,6 +4,8 @@
 // Gizlilik: Arkadaşlar birbirinin PROJE adlarını göremez. Süreler veritabanındaki
 // friend_totals() fonksiyonundan sadece toplam olarak gelir, durum (presence) tablosunda da proje yok.
 
+import { LENGTH } from "./config";
+import { t } from "./i18n";
 import { supabase } from "./supabase";
 import { startOfWeek } from "./storage";
 
@@ -40,8 +42,11 @@ export function normalizeUsername(raw: string): string {
 }
 
 export function usernameProblem(name: string): string | undefined {
-  if (!/^[a-z0-9_]{3,20}$/.test(name))
-    return "Kullanıcı adı 3-20 karakter olmalı; sadece İngilizce harf, rakam ve _ kullanılabilir.";
+  if (!/^[a-z0-9_]+$/.test(name) || name.length < LENGTH.usernameMin || name.length > LENGTH.usernameMax)
+    return t("Kullanıcı adı {min}-{max} karakter olmalı; sadece İngilizce harf, rakam ve _ kullanılabilir.", {
+      min: LENGTH.usernameMin,
+      max: LENGTH.usernameMax,
+    });
   return undefined;
 }
 
@@ -258,7 +263,7 @@ export async function clearPresence(myId: string): Promise<void> {
 
 function explain(error: { code?: string; message: string }): string {
   if (error.code === "PGRST205" || error.code === "42P01" || error.code === "PGRST202")
-    return "Supabase'de arkadaş tabloları yok. 02_friends.sql'i SQL Editor'de çalıştırdın mı?";
+    return t("Sunucuda '{tablo}' tablosu yok (SQL çalıştırılmamış).", { tablo: "friendships" });
   if (error.message.toLowerCase().includes("failed to fetch")) return "İnternete bağlanılamadı.";
   return error.message;
 }

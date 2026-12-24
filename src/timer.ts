@@ -6,6 +6,15 @@
 // Duraklatınca: duraklama anını (pausedAt) not alıyoruz. Devam edince
 // duraklamada geçen süre kadar bitiş anını ileri itiyoruz.
 
+/** Sayacın kaydedilip geri yüklenebilen hali. */
+export interface TimerState {
+  startedAt: number;
+  endAt: number;
+  pausedAt?: number;
+  pausedTotalMs: number;
+  pauseCount: number;
+}
+
 export class CountdownTimer {
   private endAt = 0;
   private startedAt = 0;
@@ -41,6 +50,29 @@ export class CountdownTimer {
     const pauseLength = Date.now() - this.pausedAt;
     this.endAt += pauseLength; // bitişi duraklama kadar ötele
     this.pausedTotalMs += pauseLength;
+    this.pausedAt = undefined;
+    this.startTicking();
+  }
+
+  get state(): TimerState {
+    const { startedAt, endAt, pausedAt, pausedTotalMs, pauseCount } = this;
+    return { startedAt, endAt, pausedAt, pausedTotalMs, pauseCount };
+  }
+
+  /** Kaydedilmiş sayacı geri yükler; duraklatılmışsa duraklatılmış kalır. */
+  restore(s: TimerState): void {
+    this.stopTicking();
+    this.startedAt = s.startedAt;
+    this.endAt = s.endAt;
+    this.pausedAt = s.pausedAt;
+    this.pausedTotalMs = s.pausedTotalMs;
+    this.pauseCount = s.pauseCount;
+    if (this.pausedAt === undefined) this.startTicking();
+  }
+
+  /** Duraklatılmış gibi bekleyen süreyi çalışılmış sayarak devam eder. */
+  resumeCounting(): void {
+    if (this.pausedAt === undefined) return;
     this.pausedAt = undefined;
     this.startTicking();
   }

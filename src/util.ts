@@ -1,5 +1,7 @@
 // Birkaç dosyanın ortak kullandığı küçük yardımcılar (eskiden main.ts içindeydi).
+import { GENERAL, NEUTRAL_COLOR, PROJECT_COLORS } from "./config";
 import { LANG } from "./i18n";
+import { LANGS } from "./lang";
 
 export function escapeHtml(text: string): string {
   return text
@@ -9,8 +11,24 @@ export function escapeHtml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
+/** Kullanıcının yazdığı ad (proje, blok, dosya): çevrilmesin diye işaretli kutuda. */
+export function userText(text: string): string {
+  return `<span data-no-i18n>${escapeHtml(text)}</span>`;
+}
+
+/** Proje adı; proje yoksa "Genel çalışma" (bu çevrilir). */
+export function subjectText(name: string | undefined): string {
+  return !name || name === GENERAL ? GENERAL : userText(name);
+}
+
+/** İki ad aynı mı? Büyük/küçük harf fark etmez; Türkçe I/ı/İ/i de aynı sayılır ("ANALYSIS I" = "analysis i"). */
+export function sameName(a: string, b: string): boolean {
+  const fold = (s: string) => s.trim().toLocaleLowerCase("tr").replaceAll("ı", "i");
+  return fold(a) === fold(b);
+}
+
 // Süre kısaltmaları dile göre ("1 sa 20 dk" / "1 h 20 min" / "1 Std 20 Min").
-const UNITS = LANG === "en" ? ["h", "min"] : LANG === "de" ? ["Std", "Min"] : ["sa", "dk"];
+const UNITS = LANGS[LANG].units;
 
 export function formatMinutes(min: number): string {
   const total = Math.round(min);
@@ -23,10 +41,14 @@ export function formatMinutes(min: number): string {
 
 /** Proje adından sabit bir renk (her proje hep aynı renkte görünsün). */
 export function projectColor(name: string): string {
-  const palette = ["#7dd3fc", "#818cf8", "#c084fc", "#f472b6", "#ff9a3c", "#ffd166", "#34d399", "#60a5fa"];
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return palette[h % palette.length];
+  return PROJECT_COLORS[h % PROJECT_COLORS.length];
+}
+
+/** Projenin rengi; projesiz çalışma ("Genel çalışma") nötr renkte. */
+export function subjectColor(name: string | undefined): string {
+  return !name || name === GENERAL ? NEUTRAL_COLOR : projectColor(name);
 }
 
 /** Gece yarısından beri geçen dakikayı "09:05" gibi yazar. */

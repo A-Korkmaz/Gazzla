@@ -18,7 +18,7 @@
 //     fişi olmayan herkes Groq'a gider.
 //
 // Gizli değerler (Supabase → Edge Functions → Secrets): GROQ_API_KEY, GEMINI_API_KEY, GEO_SECRET
-// İsteğe bağlı: GEMINI_MODEL, AI_LIMIT_COACH (60), AI_LIMIT_STUDY (25), AI_LIMIT_OCR (80)
+// İsteğe bağlı: GEMINI_MODEL, GROQ_CHAT_MODEL, GROQ_VISION_MODEL, GROQ_WHISPER_MODEL, AI_LIMIT_COACH (60), AI_LIMIT_STUDY (25), AI_LIMIT_OCR (80)
 // SUPABASE_URL ve SUPABASE_SERVICE_ROLE_KEY Supabase tarafından kendiliğinden verilir.
 //
 // Not: dış kütüphane kullanmıyoruz (yalnız fetch), ki aynı kod Node'da (dev) da çalışsın.
@@ -45,9 +45,12 @@ const RESTRICTED = new Set(
 );
 
 const GROQ = "https://api.groq.com/openai/v1";
-const GROQ_CHAT = "openai/gpt-oss-120b";
-const GROQ_VISION = "qwen/qwen3.8-27b";
-const GROQ_WHISPER = "whisper-large-v3-turbo";
+/** Kullanılan modeller. Servis birini kaldırırsa kodu değiştirmeden Supabase gizlilerinden yenisi yazılabilir. */
+const modelsOf = (env: Env) => ({
+  chat: env.get("GROQ_CHAT_MODEL") || "openai/gpt-oss-120b",
+  vision: env.get("GROQ_VISION_MODEL") || "qwen/qwen3.8-27b",
+  whisper: env.get("GROQ_WHISPER_MODEL") || "whisper-large-v3-turbo",
+});
 const GEMINI = "https://generativelanguage.googleapis.com";
 
 type Kind = "coach" | "study" | "ocr";
@@ -226,7 +229,7 @@ function cleanMessages(list: unknown): ChatMsg[] {
 async function coach(env: Env, body: { messages?: unknown; tools?: unknown[] }): Promise<Response> {
   const tools = Array.isArray(body.tools) && body.tools.length ? body.tools.slice(0, 5) : undefined;
   return groqStream(env, {
-    model: GROQ_CHAT,
+    model: modelsOf(env).chat,
     messages: cleanMessages(body.messages).filter((m) => typeof m.content === "string"),
     temperature: 0.7,
     max_tokens: 2048,
@@ -244,7 +247,7 @@ async function transcribe(env: Env, req: Request): Promise<Response> {
   const ext = type.includes("mp4") ? "mp4" : type.includes("ogg") ? "ogg" : type.includes("wav") ? "wav" : "webm";
   const form = new FormData();
   form.append("file", new Blob([data], { type }), `kayit.${ext}`);
-  form.append("model", GROQ_WHISPER);
+  form.append("model", modelsOf(env).whisper);
   form.append("response_format", "json");
   const res = await fetch(`${GROQ}/audio/transcriptions`, { method: "POST", headers: { Authorization: `Bearer ${key}` }, body: form }).catch(
     () => undefined,
@@ -263,7 +266,7 @@ async function ocr(env: Env, body: { image?: string }): Promise<Response> {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: GROQ_VISION,
+      model: modelsOf(env).vision,
       max_tokens: 2500,
       temperature: 0,
       reasoning_effort: "none",
@@ -305,7 +308,7 @@ async function studyGroq(env: Env, body: StudyBody): Promise<Response> {
   ];
   const tools = !hasImage && Array.isArray(body.tools) && body.tools.length ? body.tools.slice(0, 5) : undefined;
   return groqStream(env, {
-    model: hasImage ? GROQ_VISION : GROQ_CHAT,
+    model: hasImage ? modelsOf(env).vision : modelsOf(env).chat,
     messages,
     temperature: 0.4,
     max_tokens: 1800,

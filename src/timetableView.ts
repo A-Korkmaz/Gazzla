@@ -4,6 +4,7 @@
 // main.ts'teki ortak şeyleri (ekranı yeniden çizmek, üst çubuk, eşitleme) bir "ctx" nesnesiyle alıyoruz.
 // C++ benzetmesi: fonksiyona referans olarak geçirilen bir struct; içinde birkaç fonksiyon işaretçisi var.
 
+import { BLOCK, LENGTH, NEUTRAL_COLOR, SESSION } from "./config";
 import { LOCALE, t } from "./i18n";
 import { toast } from "./effects";
 import { dayKey, GENERAL, loadSubjects, statsBySubject } from "./storage";
@@ -22,7 +23,7 @@ import {
   weekdayOf,
   type Block,
 } from "./timetable";
-import { clockText, escapeHtml, formatMinutes, projectColor } from "./util";
+import { clockText, escapeHtml, formatMinutes, projectColor, subjectColor, subjectText, userText } from "./util";
 import {
   connectGoogle,
   disconnectGoogle,
@@ -49,10 +50,9 @@ export interface TimetableCtx {
 let weekOffset = 0; // 0 = bu hafta, 1 = gelecek hafta, -1 = geçen hafta
 let phoneDay = weekdayOf(new Date()); // telefonda gösterilen gün (0 = pazartesi)
 
-const FIXED_COLOR = "#94a0b8";
 
 function colorOf(b: Block): string {
-  return b.kind === "fixed" ? FIXED_COLOR : b.subject ? projectColor(b.subject) : FIXED_COLOR;
+  return b.kind === "fixed" ? NEUTRAL_COLOR : subjectColor(b.subject);
 }
 
 function dayOfWeek(i: number): Date {
@@ -178,17 +178,17 @@ export function renderTimetable(ctx: TimetableCtx): void {
             const label = escapeHtml(e.title);
             return `
               <button type="button" class="tt-block ext ${project ? "matched" : ""} ${cls}" data-ext="${escapeHtml(extKey(e))}"
-                style="${pos};--c:${project ? projectColor(project) : e.color}" title="${label} · ${time} · ${escapeHtml(e.calendar)}">
+                style="${pos};--c:${project ? projectColor(project) : e.color}" title="${label} · ${time} · ${escapeHtml(e.calendar)}" data-no-i18n>
                 <span class="tt-b-title">${label}</span>
                 <span class="tt-b-time">${time}</span>
               </button>`;
           }
           const b = item.block!;
-          const label = escapeHtml(blockLabel(b, GENERAL));
+          const label = escapeHtml(blockLabel(b, t(GENERAL)));
           return `
             <button type="button" class="tt-block ${b.kind} ${cls}" data-id="${b.id}"
               style="${pos};--c:${colorOf(b)}" title="${label} · ${time}">
-              <span class="tt-b-title">${label}</span>
+              <span class="tt-b-title">${b.kind === "study" ? subjectText(b.subject) : b.title ? userText(b.title) : label}</span>
               <span class="tt-b-time">${time}${b.date ? " · tek sefer" : ""}</span>
             </button>`;
         })
@@ -291,13 +291,13 @@ function planCardHtml(planned: Map<string, number>, offset: number): string {
     .map(([name, plan]) => {
       const did = done.get(name) ?? 0;
       const pct = Math.min(100, (did / plan) * 100);
-      const color = name === GENERAL ? FIXED_COLOR : projectColor(name);
+      const color = subjectColor(name);
       return `
         <li class="prow">
           <i class="chip-dot" style="--c:${color}"></i>
           <div class="prow-main">
             <div class="prow-top">
-              <span class="prow-name">${escapeHtml(name)}</span>
+              <span class="prow-name">${subjectText(name)}</span>
               <span class="pgoal-nums">${thisWeek ? `<b>${formatMinutes(Math.floor(did))}</b> / ` : ""}${formatMinutes(plan)}${thisWeek && did >= plan ? " ✅" : ""}</span>
             </div>
             ${thisWeek ? `<div class="bar thin"><div class="fill" style="width:${pct}%;background:${color}"></div></div>` : ""}
@@ -414,7 +414,7 @@ function openExtModal(ctx: TimetableCtx, e: ExtEvent): void {
         <div class="ext-head">
           <i class="chip-dot" style="--c:${e.color}"></i>
           <div>
-            <div class="card-title ext-title">${escapeHtml(e.title)}</div>
+            <div class="card-title ext-title">${userText(e.title)}</div>
             <div class="muted small-note">${date} · ${e.allDay ? "tüm gün" : `${clockText(e.start)}–${clockText(e.end)}`}</div>
           </div>
         </div>
@@ -445,17 +445,17 @@ function openBlockModal(ctx: TimetableCtx, opts: { block?: Block; day?: number; 
   let kind: Block["kind"] = editing?.kind ?? "study";
   let subject: string | undefined = editing ? editing.subject : loadSubjects()[0];
   let day = editing ? (editing.date ? weekdayOf(new Date(editing.date + "T12:00")) : editing.weekday!) : (opts.day ?? 0);
-  const start = editing?.start ?? opts.start ?? 9 * 60;
-  const end = editing?.end ?? Math.min(24 * 60, start + 120);
+  const start = editing?.start ?? opts.start ?? BLOCK.defaultStart;
+  const end = editing?.end ?? Math.min(24 * 60, start + BLOCK.defaultLength);
   const repeat = editing ? editing.date === undefined : true;
 
   const subjects = loadSubjects();
   if (subject !== undefined && !subjects.includes(subject)) subjects.push(subject); // silinmiş proje de seçili görünsün
   const projectChips = [
-    `<button type="button" class="chip" data-subj=""><i class="chip-dot general"></i>Genel çalışma</button>`,
+    `<button type="button" class="chip" data-subj=""><i class="chip-dot general"></i>${GENERAL}</button>`,
     ...subjects.map(
       (s) =>
-        `<button type="button" class="chip" data-subj="${escapeHtml(s)}"><i class="chip-dot" style="--c:${projectColor(s)}"></i>${escapeHtml(s)}</button>`,
+        `<button type="button" class="chip" data-subj="${escapeHtml(s)}"><i class="chip-dot" style="--c:${projectColor(s)}"></i>${userText(s)}</button>`,
     ),
   ].join("");
   const dayChips = DAY_SHORT.map((n, i) => `<button type="button" class="chip" data-day="${i}" title="${DAY_NAMES[i]}">${n}</button>`).join("");
@@ -470,7 +470,7 @@ function openBlockModal(ctx: TimetableCtx, opts: { block?: Block; day?: number; 
         </div>
         <div class="tt-field study-only"><span class="muted">Proje</span><div class="chips">${projectChips}</div></div>
         <label class="tt-field fixed-only"><span class="muted">Ad</span>
-          <input id="tt-title" type="text" maxlength="60" placeholder="Örn. Lineare Algebra dersi" autocomplete="off"
+          <input id="tt-title" type="text" maxlength="${LENGTH.blockTitle}" placeholder="Örn. Lineare Algebra dersi" autocomplete="off"
                  value="${escapeHtml(editing?.title ?? "")}" /></label>
         <div class="tt-field"><span class="muted">Gün</span><div class="chips tt-days">${dayChips}</div></div>
         <div class="tt-timepair">
@@ -550,7 +550,7 @@ function openBlockModal(ctx: TimetableCtx, opts: { block?: Block; day?: number; 
     const fail = (msg: string) => (errorEl.textContent = msg);
     if (s === undefined || en === undefined) return fail("Başlangıç ve bitiş saatini gir.");
     if (en <= s) return fail("Bitiş, başlangıçtan sonra olmalı.");
-    if (en - s < 10) return fail("Blok en az 10 dakika olmalı.");
+    if (en - s < BLOCK.min) return fail(t("Blok en az {n} dakika olmalı.", { n: BLOCK.min }));
     if (kind === "fixed" && !title) {
       titleInput.focus();
       return fail("Sabit bloğa bir ad ver (ör. Lineare Algebra dersi).");
@@ -601,18 +601,18 @@ export function nowBlockHtml(focusSubject: string | undefined, userId: string | 
   else {
     const ext = externalOn(userId, now)
       .filter((e) => !e.allDay && matchProject(e.title))
-      .find((e) => (e.start <= nowMin && nowMin < e.end) || (e.start > nowMin && e.start - nowMin <= 15));
+      .find((e) => (e.start <= nowMin && nowMin < e.end) || (e.start > nowMin && e.start - nowMin <= BLOCK.soon));
     if (ext) found = { subject: matchProject(ext.title), start: ext.start, end: ext.end, startsIn: Math.max(0, ext.start - nowMin) };
   }
   if (!found) return "";
   const { subject, startsIn } = found;
   if (focusSubject !== undefined && subject !== focusSubject) return ""; // başka projenin ekranındayız
   const left = found.end - Math.max(nowMin, found.start);
-  const minutes = Math.max(5, Math.min(90, Math.round(left / 5) * 5));
-  const name = escapeHtml(subject ?? GENERAL);
+  const minutes = Math.max(SESSION.step, Math.min(BLOCK.startMax, Math.round(left / SESSION.step) * SESSION.step));
+  const name = subjectText(subject);
   const when = startsIn > 0 ? `${startsIn} dk sonra` : "Programda şimdi";
   return `
-    <section class="card now-block" style="--c:${subject ? projectColor(subject) : FIXED_COLOR}">
+    <section class="card now-block" style="--c:${subjectColor(subject)}">
       <div class="now-block-text">
         <span class="setup-kicker">${when}</span>
         <strong>${name}</strong>

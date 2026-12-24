@@ -455,6 +455,11 @@ button.chip.selected {
   border-top: 1px solid var(--border);
 }
 
+.setup > .locked-subject {
+  padding: 14px 18px;
+  border-top: 1px solid var(--border);
+}
+
 .setup-head {
   display: flex;
   flex-wrap: wrap;
@@ -3104,3 +3109,36 @@ button.open-start:hover .open-arrow { transform: translateX(3px); color: var(--a
 }
 .lang-picker .lang-opt:hover:not(.active) { color: var(--text); }
 .ai-text { display: contents; }
+
+/* ---------- Elle süre ekleme ve "uygulama kapalıydı" kartı (main.ts) ---------- */
+button.link-btn {
+  display: block;
+  margin: 0 auto;
+  padding: 8px 12px;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+button.link-btn:hover { color: var(--text); text-decoration: underline; text-underline-offset: 4px; }
+.manual label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
+.manual select, .manual input { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; font-size: 16px; font-weight: 500; color-scheme: dark; }
+.manual select {
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--well);
+  color: inherit;
+}
+.manual select option { background: #0f1424; }
+.manual-time { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.manual p { margin: 0; }
+#manual-info:empty { display: none; }
+#manual-info.error { color: #fca5a5; }
+.card.away { display: flex; flex-direction: column; gap: 12px; text-align: center; border-left: 3px solid var(--fire-2); }
+.card.away p { margin: 0; }
+@media (min-width: 900px) {
+  .card.away { max-width: 560px; width: 100%; margin: 0 auto; }
+}

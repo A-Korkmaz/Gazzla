@@ -5,11 +5,17 @@ import { bindLangPicker, langPickerHtml, LOCALE, startI18n, t, tr } from "./i18n
 import "./style.css";
 import { initLanding } from "./landing";
 import { canOfferInstall, initPwa, promptInstall } from "./pwa";
+import { clearActive, loadActive, saveActive, whenOwner, workedUntilSeen } from "./active";
 import { CountdownTimer } from "./timer";
 import {
   addSession,
   currentStreak,
   addSubject,
+  cancelSession,
+  dayKey,
+  workMinutesOn,
+  loadSessions,
+  findSubject,
   loadSubjects,
   removeSubject,
   renameSubject,
@@ -52,11 +58,12 @@ import {
   type AuthUser,
 } from "./supabase";
 import type { Session } from "./types";
-import { clockText, escapeHtml, formatMinutes, projectColor } from "./util";
+import { clockText, escapeHtml, formatMinutes, projectColor, subjectColor, subjectText, userText } from "./util";
 import { blocksOn, renameBlocksSubject } from "./timetable";
 import { nowBlockHtml, renderTimetable, weekPlanCardHtml, type TimetableCtx } from "./timetableView";
 import { fetchExternal, gcalSync, onGcalChange } from "./gcal";
-import { renderAssistant, type AssistantCtx } from "./assistant";
+import { PROMPT_LOCALE, renderAssistant, type AssistantCtx } from "./assistant";
+import { EVERY, GOALS, KEYS, LENGTH, SESSION } from "./config";
 
 type Phase = "idle" | "work" | "break" | "askNext";
 
@@ -82,14 +89,16 @@ let confirmDelete: string | undefined; // silinmek üzere onay bekleyen ders
 let currentSubject: string | undefined = settings.lastSubject; // en son seçilen ders hatırlanır
 let phaseTotalMs = 0; // şu anki seansın toplam süresi (halkayı doldurmak için)
 // Süresiz seans: "şimdi başlıyorum, bitirince kaydet". İçeride yine geri sayım var ama sınırı çok uzun
-// (OPEN_MAX_MIN); ekranda geçen süre ileri doğru gösterilir, kullanıcı "Bitir"e basınca kaydedilir.
+// (SESSION.openMax); ekranda geçen süre ileri doğru gösterilir, kullanıcı "Bitir"e basınca kaydedilir.
 let openEnded = false;
-const OPEN_MAX_MIN = 12 * 60;
-const LOCAL_NAME_KEY = "gazzla.displayName"; // girişsiz kullanımda bu cihazdaki ad
+let sessionId = ""; // süren seansın kimliği (active.ts'teki kopyayla aynı)
+let awayMs = 0; // seans sürerken uygulama bu kadar kapalı kaldı; "o arada çalıştın mı?" sorusu bekliyor
+let ownsActive = false; // cihazdaki "süren seans" kaydını bu sekme mi tutuyor
+let activeSavedAt = 0;
 
 function localName(): string {
   try {
-    return localStorage.getItem(LOCAL_NAME_KEY)?.trim() ?? "";
+    return localStorage.getItem(KEYS.displayName)?.trim() ?? "";
   } catch {
     return "";
   }
@@ -103,7 +112,7 @@ function userName(): string {
   if (!authUser) return localName();
   const raw = myProfile?.username || authUser.email.split("@")[0] || "";
   const word = raw.split(/[._\-\d+]+/).find(Boolean) ?? "";
-  return word ? word.charAt(0).toLocaleUpperCase("tr") + word.slice(1) : "";
+  return word ? word.charAt(0).toLocaleUpperCase(LOCALE) + word.slice(1) : "";
 }
 let hypeMessage = hype.start(userName());
 let hypeInterval: number | undefined;
@@ -115,10 +124,9 @@ let focusSubject: string | undefined;
 let presetMin: number | undefined; // Gazzla AI'nin ayarladığı süre; zamanlayıcının süre kutusu bununla açılır
 let menuOpen = false;
 // Bilgisayarda sol menü daraltılmış mı (yalnız ikonlar)? Seçim bu cihazda hatırlanır.
-const MENU_COLLAPSED_KEY = "gazzla.menuCollapsed";
 let menuCollapsed = (() => {
   try {
-    return localStorage.getItem(MENU_COLLAPSED_KEY) === "1";
+    return localStorage.getItem(KEYS.menuCollapsed) === "1";
   } catch {
     return false;
   }
@@ -157,10 +165,78 @@ function clockNow(remainingMs: number): string {
   return openEnded ? formatElapsed(phaseTotalMs - remainingMs) : formatTime(remainingMs);
 }
 
+/** Süren seansı cihaza yazar; uygulama kapanırsa açılışta restoreActive() geri getirir. */
+function persistActive(): void {
+  if (awayMs) return; // soru bekliyor: kayıtta kapanma anı durmalı
+  if (!ownsActive || !timer.running || (phase !== "work" && phase !== "break")) return;
+  activeSavedAt = Date.now();
+  saveActive({
+    ...timer.state,
+    id: sessionId,
+    kind: phase,
+    subject: currentSubject,
+    openEnded,
+    totalMs: phaseTotalMs,
+    seenAt: activeSavedAt,
+  });
+}
+
+/** Uygulama seans sürerken kapanmışsa seansı geri getirir. Kaydın sahibi olunca bir kez çalışır. */
+function restoreActive(): void {
+  ownsActive = true;
+  const a = loadActive();
+  if (!a) return persistActive();
+  if (loadSessions().some((s) => s.id === a.id)) {
+    clearActive(); // kaydedilmiş ama kopyası silinememiş
+    return persistActive();
+  }
+  if (timer.running) {
+    // Bu sekmede başka bir seans sürüyor: eskisini kapandığı ana kadar kaydet.
+    const durationMs = workedUntilSeen(a);
+    if (durationMs >= 1000) {
+      addSession({
+        id: a.id,
+        kind: a.kind,
+        startedAt: a.startedAt,
+        durationMs,
+        subject: a.kind === "work" ? a.subject : undefined,
+        pauseCount: a.pauseCount || undefined,
+      });
+      runSync();
+    }
+    return persistActive();
+  }
+  const gap = Date.now() - a.seenAt;
+  // Kısa kapanma (yenileme gibi) ve aralar: kapanmamış gibi sürer. Uzunsa seans kapandığı anda
+  // bekletilir ve o sürenin sayılıp sayılmayacağı sorulur.
+  const ask = a.kind === "work" && a.pausedAt === undefined && a.seenAt < a.endAt && gap > SESSION.awayMin * 60_000;
+  sessionId = a.id;
+  phase = a.kind;
+  if (a.kind === "work") currentSubject = a.subject;
+  openEnded = a.openEnded;
+  phaseTotalMs = a.totalMs;
+  awayMs = ask ? gap : 0;
+  hypeMessage = a.kind === "work" ? hype.start(userName()) : "Mola zamanı. Kalk, su iç, gözlerini dinlendir.";
+  view = "timer";
+  render();
+  timer.restore(ask ? { ...a, pausedAt: a.seenAt } : a); // süresi dolmuşsa hemen finishPhase çalışır
+  if (!timer.running) return;
+  render();
+  updateRunningView(timer.remainingMs);
+  persistActive();
+  publishPresence();
+  refreshTogether();
+}
+
 function saveCurrent(kind: Session["kind"], durationMs: number): void {
-  if (durationMs < 1000) return; // yanlışlıkla basılanları kaydetme
+  awayMs = 0;
+  if (durationMs >= 1000) storeSession(kind, durationMs); // yanlışlıkla basılanları kaydetme
+  if (ownsActive) clearActive(); // önce kaydet, sonra kopyayı sil: arada kapanırsa kaybolmaz
+}
+
+function storeSession(kind: Session["kind"], durationMs: number): void {
   addSession({
-    id: crypto.randomUUID(),
+    id: sessionId,
     kind,
     startedAt: timer.startTime,
     durationMs,
@@ -183,45 +259,50 @@ function notify(message: string): void {
 
 function startPhase(kind: "work" | "break", minutes: number, open = false): void {
   presetMin = undefined; // asistanın ayarladığı süre bir kez kullanılır
+  sessionId = crypto.randomUUID();
+  awayMs = 0;
   openEnded = open;
   phase = kind;
   phaseTotalMs = minutes * 60_000;
   hypeMessage = kind === "work" ? hype.start(userName()) : "Mola zamanı. Kalk, su iç, gözlerini dinlendir.";
   render(); // önce ekranı çiz, sonra sayacı başlat (yoksa saat yazacak yer olmaz)
   timer.start(minutes);
+  persistActive();
   publishPresence();
   refreshTogether();
+}
+
+/**
+ * Kayıt eklenmeden önce çağrılır; döndürdüğü fonksiyon kayıttan sonra çağrılınca, bu kayıtla bir hedef
+ * tuttuysa kutlar ve mesajını verir. Önem sırası: genel haftalık > proje haftalık > günlük.
+ */
+function watchGoals(subj: string | undefined): () => string | undefined {
+  const subjGoal = subj ? subjectGoal(subj) : undefined;
+  const today = todayWorkMinutes();
+  const week = weekWorkMinutes();
+  const subjWeek = subj ? weekWorkMinutes(subj) : 0;
+  return () => {
+    const weekMet = week < settings.weeklyGoalMin && weekWorkMinutes() >= settings.weeklyGoalMin;
+    const subjMet = subjGoal !== undefined && subjWeek < subjGoal && weekWorkMinutes(subj) >= subjGoal;
+    const dayMet = today < settings.dailyGoalMin && todayWorkMinutes() >= settings.dailyGoalMin;
+    if (!weekMet && !subjMet && !dayMet) return undefined;
+    setTimeout(confetti, 700); // hedef tuttuysa ekstra konfeti
+    if (weekMet) setTimeout(confetti, 1400); // haftalık hedefte bir tur daha
+    return weekMet ? hype.weekGoalMet(userName()) : subjMet ? hype.subjectGoalMet(userName(), subj!) : hype.goalMet(userName());
+  };
 }
 
 /** Süre kendiliğinden dolduğunda. */
 function finishPhase(): void {
   const kind = phase === "break" ? "break" : "work";
-  const before = todayWorkMinutes();
-  const weekBefore = weekWorkMinutes();
-  // Seansın dersinin hedefi varsa, onun da öncesini al.
-  const subj = kind === "work" ? currentSubject : undefined;
-  const subjGoal = subj ? subjectGoal(subj) : undefined;
-  const subjBefore = subj ? weekWorkMinutes(subj) : 0;
+  const celebrate = watchGoals(kind === "work" ? currentSubject : undefined);
   saveCurrent(kind, timer.stop());
   if (authUser) clearPresence(authUser.id);
 
   if (kind === "work") {
-    const goalJustMet = before < settings.dailyGoalMin && todayWorkMinutes() >= settings.dailyGoalMin;
-    const weekJustMet = weekBefore < settings.weeklyGoalMin && weekWorkMinutes() >= settings.weeklyGoalMin;
-    const subjJustMet =
-      subj !== undefined && subjGoal !== undefined && subjBefore < subjGoal && weekWorkMinutes(subj) >= subjGoal;
-    // Önem sırası: genel haftalık > ders haftalık > günlük. Sadece en önemlisinin mesajı çıkar.
-    hypeMessage = weekJustMet
-      ? hype.weekGoalMet(userName())
-      : subjJustMet
-        ? hype.subjectGoalMet(userName(), subj!)
-        : goalJustMet
-          ? hype.goalMet(userName())
-          : hype.done(userName());
+    hypeMessage = celebrate() ?? hype.done(userName());
     notify(hypeMessage);
     confetti();
-    if (goalJustMet || weekJustMet || subjJustMet) setTimeout(confetti, 700); // hedef tuttuysa ekstra konfeti
-    if (weekJustMet) setTimeout(confetti, 1400); // haftalık hedefte bir tur daha
   } else {
     hypeMessage = hype.breakOver(userName());
     notify(hypeMessage);
@@ -258,10 +339,33 @@ function askMinutes(kind: "work" | "break"): void {
   startPhase(kind, minutes);
 }
 
+/** "Uygulama kapalıyken çalıştın mı?" kartı. */
+function awayHtml(): string {
+  return `
+    <section class="card away">
+      <p>${t("Uygulama <b>{m}</b> kapalı kaldı. Bu arada çalışmaya devam ettin mi?", { m: formatMinutes(Math.round(awayMs / 60_000)) })}</p>
+      <div class="row">
+        <button id="away-yes" class="small primary">Evet, say</button>
+        <button id="away-no" class="small ghost">Hayır, sayma</button>
+      </div>
+    </section>`;
+}
+
+function answerAway(count: boolean): void {
+  awayMs = 0;
+  if (count) timer.resumeCounting(); // planlanan süre bu arada dolduysa seans burada biter
+  else timer.resume();
+  if (!timer.running) return;
+  persistActive();
+  publishPresence();
+  render();
+}
+
 // ---------- Ekran ----------
 
 /** Sayaç çalışırken her tik'te sadece değişen yerleri güncelle. */
 function updateRunningView(remainingMs: number): void {
+  if (Date.now() - activeSavedAt > EVERY.activeSave) persistActive();
   const clock = document.querySelector("#clock");
   if (clock) clock.textContent = clockNow(remainingMs);
 
@@ -375,13 +479,13 @@ function goalRowHtml(kind: GoalKind): string {
       ? "Günlük hedef"
       : kind === "weekly"
         ? "Haftalık hedef"
-        : `${escapeHtml(focusSubject!)} · haftalık`;
+        : `${userText(focusSubject!)} ${t("· haftalık")}`;
   const canEdit = phase === "idle" || phase === "askNext";
   // Etiket metnini updateGoalBars() dolduruyor; burada boş bırakıyoruz.
   const control =
     editingGoal === kind
       ? `<span class="goal-edit">
-           <input id="goal-input" type="number" min="1" value="${goal || 300}" /> dk
+           <input id="goal-input" type="number" min="1" value="${goal || GOALS.projectDefaultMin}" /> dk
            <button id="goal-save" class="small">Kaydet</button>
            ${kind === "subject" ? `<button id="goal-remove" class="small ghost" title="Bu projenin hedefini kaldır">Kaldır</button>` : ""}
          </span>`
@@ -408,7 +512,7 @@ function goalHtml(): string {
     if (hasGoal || editingGoal === "subject") subjectPart = goalRowHtml("subject");
     else if (canEdit)
       subjectPart = `<button class="small ghost goal-edit-btn add-goal" data-goal="subject">
-                       + ${escapeHtml(focusSubject)} için haftalık hedef koy
+                       ${t("+ {p} için haftalık hedef koy", { p: escapeHtml(focusSubject) })}
                      </button>`;
   }
   return `
@@ -494,7 +598,7 @@ function render(): void {
     renderAssistant(assistantCtx);
   } else if (running) {
     const subtitle =
-      (phase === "work" ? escapeHtml(currentSubject ?? "Genel çalışma") : "Ara") + (openEnded ? " · süresiz" : "");
+      (phase === "work" ? subjectText(currentSubject) : "Ara") + (openEnded ? ` ${t("· süresiz")}` : "");
     // .tl = iki sütunlu düzen (bilgisayarda). Telefonda sütunlar yok sayılır (display: contents),
     // kutular CSS'teki "order" ile eski sırasına (hedef kartı en üstte) dizilir.
     app.innerHTML = `
@@ -503,18 +607,21 @@ function render(): void {
         <div class="tl-main">
           ${ringHtml(clockNow(timer.remainingMs), subtitle, phase as "work" | "break", timer.paused)}
           <p id="hype" class="hype">${escapeHtml(
-            timer.paused ? "Duraklatıldı. İşini hallet, hemen dön!" : hypeMessage,
+            awayMs ? "Seansın kaldığı yerden duruyor." : timer.paused ? "Duraklatıldı. İşini hallet, hemen dön!" : hypeMessage,
           )}</p>
+          ${awayMs ? awayHtml() : ""}
           <p id="together" class="together"></p>
           <div class="row">
             ${
-              timer.paused
+              awayMs
+                ? ""
+                : timer.paused
                 ? `<button id="resume" class="primary">Devam et ▶</button>`
                 : `<button id="pause" class="secondary">Duraklat ⏸</button>`
             }
             <button id="stop" class="secondary">${openEnded ? "Bitir ✓" : "Bitir"}</button>
           </div>
-          <p class="key-hint desk-only">Boşluk tuşu: ${timer.paused ? "devam et" : "duraklat"}</p>
+          ${awayMs ? "" : `<p class="key-hint desk-only">Boşluk tuşu: ${timer.paused ? "devam et" : "duraklat"}</p>`}
         </div>
         <aside class="tl-side">
           ${goalHtml()}
@@ -524,21 +631,25 @@ function render(): void {
     document.querySelector("#stop")!.addEventListener("click", stopEarly);
     document.querySelector("#pause")?.addEventListener("click", () => {
       timer.pause();
+      persistActive();
       publishPresence();
       render();
     });
     document.querySelector("#resume")?.addEventListener("click", () => {
       timer.resume();
+      persistActive();
       publishPresence();
       render();
     });
+    document.querySelector("#away-yes")?.addEventListener("click", () => answerAway(true));
+    document.querySelector("#away-no")?.addEventListener("click", () => answerAway(false));
 
     // Çalışırken her dakika yeni bir gaz mesajı (duraklatılmışken değil).
     if (phase === "work" && !timer.paused) {
       hypeInterval = window.setInterval(() => {
         const el = document.querySelector("#hype");
         if (el) el.textContent = hype.working(userName());
-      }, 60_000);
+      }, EVERY.hype);
     }
   } else {
     const askingNext = phase === "askNext";
@@ -563,6 +674,7 @@ function render(): void {
             ${askingNext ? `<button id="break" class="secondary">Ara ver ☕</button>` : ""}
           </div>
           ${settings.fixedDurations ? openStartHtml() : ""}
+          <button type="button" id="manual-add" class="link-btn">+ Elle süre ekle</button>
           <p class="key-hint desk-only">Boşluk tuşu: başlat</p>
         </div>
         <aside class="tl-side">
@@ -574,6 +686,7 @@ function render(): void {
       </div>`;
 
     document.querySelector("#new-project")?.addEventListener("click", openNewProjectModal);
+    document.querySelector("#manual-add")!.addEventListener("click", () => openManualModal(focusSubject ?? currentSubject));
     document.querySelectorAll<HTMLButtonElement>(".chip[data-subject]").forEach((chip) =>
       chip.addEventListener("click", () => {
         currentSubject = chip.dataset.subject || undefined; // "" = genel çalışma
@@ -597,7 +710,7 @@ function render(): void {
     });
     document.querySelector("#open-work")?.addEventListener("click", () => {
       pickSubject();
-      startPhase("work", OPEN_MAX_MIN, true);
+      startPhase("work", SESSION.openMax, true);
     });
     document.querySelector("#break")?.addEventListener("click", () => askMinutes("break"));
     // "Programda şimdi" kartı: bloğun projesini seç ve hemen başlat.
@@ -642,7 +755,7 @@ function subjectPickerHtml(): string {
     const dot = value
       ? `<i class="chip-dot" style="--c:${projectColor(value)}"></i>`
       : `<i class="chip-dot general"></i>`;
-    return `<button class="chip ${selected ? "selected" : ""}" data-subject="${escapeHtml(value)}">${dot}${escapeHtml(label)}</button>`;
+    return `<button class="chip ${selected ? "selected" : ""}" data-subject="${escapeHtml(value)}">${dot}${value ? userText(label) : label}</button>`;
   };
 
   return `
@@ -662,17 +775,9 @@ function subjectPickerHtml(): string {
 
 // ---------- Süre seçimi ----------
 
-const DURATION_PRESETS: { min: number; label: string }[] = [
-  { min: 15, label: "Isınma" },
-  { min: 25, label: "Klasik" },
-  { min: 45, label: "Derin" },
-  { min: 60, label: "Uzun" },
-  { min: 90, label: "Maraton" },
-];
-
 /** Süre kutusu: büyük sayı, − / + düğmeleri, hazır süreler ve altta teşvik satırı. */
 function durationHtml(): string {
-  const presets = DURATION_PRESETS.map(
+  const presets = SESSION.presets.map(
     (p) => `<button type="button" class="preset" data-min="${p.min}"><b>${p.min}</b><small>${p.label}</small></button>`,
   ).join("");
   return `
@@ -682,13 +787,13 @@ function durationHtml(): string {
         <span class="setup-title">Ne kadar odaklanacaksın?</span>
       </div>
       <div class="stepper">
-        <button type="button" class="step" data-step="-5" aria-label="5 dakika azalt">−</button>
+        <button type="button" class="step" data-step="-${SESSION.step}" aria-label="${t("{n} dakika azalt", { n: SESSION.step })}">−</button>
         <label class="stepper-value">
-          <input id="minutes" type="number" min="1" max="600" inputmode="numeric"
+          <input id="minutes" type="number" min="${SESSION.min}" max="${SESSION.max}" inputmode="numeric"
                  value="${presetMin ?? settings.defaultWorkMin}" aria-label="Süre (dakika)" />
           <span>dakika</span>
         </label>
-        <button type="button" class="step" data-step="5" aria-label="5 dakika artır">+</button>
+        <button type="button" class="step" data-step="${SESSION.step}" aria-label="${t("{n} dakika artır", { n: SESSION.step })}">+</button>
       </div>
       <div class="presets">${presets}</div>
       <p id="duration-hint" class="duration-hint"></p>
@@ -746,7 +851,7 @@ function bindDuration(): void {
   document.querySelectorAll<HTMLButtonElement>(".step").forEach((b) =>
     b.addEventListener("click", () => {
       const cur = Number(input.value) || 0;
-      const next = Math.min(600, Math.max(5, Math.round((cur + Number(b.dataset.step)) / 5) * 5));
+      const next = Math.min(SESSION.max, Math.max(SESSION.step, Math.round((cur + Number(b.dataset.step)) / SESSION.step) * SESSION.step));
       input.value = String(next);
       updateDurationUi();
     }),
@@ -765,7 +870,7 @@ function lockedSubjectHtml(): string {
   return `
     <div class="locked-subject">
       <span class="muted">Proje</span>
-      <strong>${escapeHtml(focusSubject!)}</strong>
+      <strong>${userText(focusSubject!)}</strong>
       <span class="muted small-note">Değiştirmek için ☰ menü</span>
     </div>`;
 }
@@ -783,7 +888,7 @@ function subjectStatsHtml(name: string): string {
       <div><span class="muted">Toplam</span><strong>${formatMinutes(total)}</strong></div>
     </section>
     <section class="card">
-      <div class="card-title">${escapeHtml(name)} · son 7 gün <span class="muted">(dk)</span></div>
+      <div class="card-title">${userText(name)} ${t("· son 7 gün")} <span class="muted">(${t("dk")})</span></div>
       ${daysChartHtml(lastSevenDays(name))}
     </section>`;
 }
@@ -795,12 +900,108 @@ function subjectStatsHtml(name: string): string {
 const modalRoot = document.createElement("div");
 document.body.append(modalRoot);
 
+/** Gazzla açık değilken yapılmış çalışmayı elle ekleme penceresi (proje, gün, süre). */
+function openManualModal(subject: string | undefined): void {
+  const today = dayKey(new Date());
+  const option = (name: string) =>
+    `<option value="${escapeHtml(name)}" data-no-i18n ${name === subject ? "selected" : ""}>${escapeHtml(name)}</option>`;
+  modalRoot.innerHTML = `
+    <div class="modal-backdrop">
+      <form class="modal card manual" id="manual-form" novalidate>
+        <div class="card-title">Elle süre ekle</div>
+        <p class="muted small-note">Gazzla kapalıyken çalıştıysan süreni buraya yaz; hedeflerine ve istatistiğine sayılır.</p>
+        <label>Proje <select id="manual-subject"><option value="">${GENERAL}</option>${loadSubjects().map(option).join("")}</select></label>
+        <label>Gün <input id="manual-day" type="date" max="${today}" value="${today}" /></label>
+        <div class="manual-time">
+          <label>Saat <input id="manual-h" type="number" min="0" max="23" inputmode="numeric" placeholder="0" /></label>
+          <label>Dakika <input id="manual-m" type="number" min="0" max="999" inputmode="numeric" placeholder="0" /></label>
+        </div>
+        <p class="muted small-note" id="manual-info"></p>
+        <div class="row">
+          <button type="button" class="secondary" id="manual-cancel">Vazgeç</button>
+          <button type="submit" class="primary">Kaydet</button>
+        </div>
+      </form>
+    </div>`;
+  const el = <T extends HTMLElement>(sel: string) => modalRoot.querySelector<T>(sel)!;
+  const form = el<HTMLFormElement>("#manual-form");
+  const info = el("#manual-info");
+  const num = (sel: string) => Math.max(0, Math.round(Number(el<HTMLInputElement>(sel).value) || 0));
+  const minutes = () => num("#manual-h") * 60 + num("#manual-m");
+  const day = () => el<HTMLInputElement>("#manual-day").value;
+  let savedId: string | undefined;
+  const close = () => {
+    modalRoot.innerHTML = "";
+    if (savedId) render();
+  };
+
+  const showInfo = () => {
+    info.classList.remove("error");
+    const before = Math.floor(workMinutesOn(day()));
+    info.innerHTML =
+      day() && minutes()
+        ? t("O günün toplamı: {a} → <b>{b}</b>", { a: formatMinutes(before), b: formatMinutes(before + minutes()) })
+        : "";
+  };
+  form.addEventListener("input", showInfo);
+  el("#manual-cancel").addEventListener("click", close);
+  el(".modal-backdrop").addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) close();
+  });
+  form.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") close();
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const min = minutes();
+    const fail = (msg: string) => {
+      info.textContent = msg;
+      info.classList.add("error");
+    };
+    if (!day() || day() > today) return fail("Bugün ya da geçmiş bir gün seç.");
+    if (min < 1) return fail("Kaç saat ya da dakika çalıştığını yaz.");
+    const now = Date.now();
+    const midnight = new Date(`${today}T00:00`).getTime();
+    // Bir güne sığmayan süre yazım hatasıdır (bugün için: gece yarısından beri geçen süre).
+    const dayLimit = day() === today ? (now - midnight) / 60_000 : 24 * 60;
+    if (min > dayLimit || workMinutesOn(day()) + min > 24 * 60) return fail("Bu süre o güne sığmıyor. Saati ve dakikayı kontrol et.");
+
+    const durationMs = min * 60_000;
+    const subj = findSubject(el<HTMLSelectElement>("#manual-subject").value);
+    const celebrate = watchGoals(subj);
+    savedId = crypto.randomUUID();
+    // Bugünse "az önce bitti" sayılır, geçmiş günde öğlen başlamış gibi yazılır: önemli olan gün ve süre.
+    const startedAt = day() === today ? now - durationMs : new Date(`${day()}T12:00`).getTime();
+    addSession({ id: savedId, kind: "work", startedAt, durationMs, subject: subj });
+    runSync();
+    const message = celebrate();
+    if (message) notify(message);
+
+    form.innerHTML = `
+      <div class="card-title">Eklendi ✅</div>
+      <p>${t("{p}: <b>{m}</b>", { p: subjectText(subj) === GENERAL ? t(GENERAL) : userText(subj!), m: formatMinutes(min) })}</p>
+      <div class="row">
+        <button type="button" class="secondary" id="manual-undo">Geri al</button>
+        <button type="button" class="primary" id="manual-ok">Tamam</button>
+      </div>`;
+    el("#manual-ok").addEventListener("click", close);
+    el("#manual-ok").focus();
+    el("#manual-undo").addEventListener("click", () => {
+      cancelSession(savedId!);
+      runSync();
+      close();
+      toast("Geri alındı.");
+    });
+  });
+  el<HTMLInputElement>("#manual-h").focus();
+}
+
 function openNewProjectModal(): void {
   modalRoot.innerHTML = `
     <div class="modal-backdrop">
       <form class="modal card" id="new-project-form">
         <div class="card-title">Yeni proje</div>
-        <input id="new-project-name" type="text" placeholder="Örn. Analysis I" maxlength="40" autocomplete="off" />
+        <input id="new-project-name" type="text" placeholder="Örn. Analysis I" maxlength="${LENGTH.project}" autocomplete="off" />
         <div class="row">
           <button type="button" class="secondary" id="new-project-cancel">Vazgeç</button>
           <button type="submit" class="primary">Ekle</button>
@@ -879,22 +1080,21 @@ const timetableCtx: TimetableCtx = {
  */
 function aiSetupSession(minutes: number, project: string | undefined, start: boolean): { ok: boolean; text: string } {
   if (phase === "work" || phase === "break") return { ok: false, text: "Şu an bir seans sürüyor; bitince ayarlayabilirim." };
-  const min = Math.min(600, Math.max(1, Math.round(minutes)));
-  const wanted = project?.trim().toLocaleLowerCase("tr");
-  const subj = wanted ? loadSubjects().find((p) => p.toLocaleLowerCase("tr") === wanted) : undefined;
+  const min = Math.min(SESSION.max, Math.max(SESSION.min, Math.round(minutes)));
+  const subj = findSubject(project);
   focusSubject = undefined;
   currentSubject = subj;
   settings.lastSubject = subj;
   saveSettings(settings);
-  const label = `${min} dk · ${subj ?? "Genel çalışma"}`;
-  const note = wanted && !subj ? ` ("${project}" adında proje yok, genel çalışma olarak ayarladım.)` : "";
+  const label = `${formatMinutes(min)} · ${subj ?? t(GENERAL)}`;
+  const note = project?.trim() && !subj ? ` ${t("(\"{p}\" adında proje yok, genel çalışma olarak ayarladım.)", { p: project })}` : "";
   if (start) {
     view = "timer";
     startPhase("work", min);
-    return { ok: true, text: `Seans başladı: ${label}.${note}` };
+    return { ok: true, text: `${t("Seans başladı: {x}.", { x: label })}${note}` };
   }
   presetMin = min;
-  return { ok: true, text: `Zamanlayıcı hazır: ${label}.${note}` };
+  return { ok: true, text: `${t("Zamanlayıcı hazır: {x}.", { x: label })}${note}` };
 }
 
 // Gazzla AI sayfasına (assistant.ts) verdiğimiz ortak şeyler.
@@ -927,7 +1127,7 @@ function assistantContext(): string {
   const now = new Date();
   const fmt = (m: number) => formatMinutes(Math.floor(m));
   const lines = [
-    `Şu an: ${now.toLocaleString("tr-TR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}`,
+    `Şu an: ${now.toLocaleString(PROMPT_LOCALE, { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}`,
     userName() ? `Kullanıcının adı: ${userName()}` : "",
     `Bugün çalışılan: ${fmt(todayWorkMinutes())} (günlük hedef: ${settings.dailyGoalMin > 0 ? fmt(settings.dailyGoalMin) : "yok"})`,
     `Bu hafta (pazartesiden beri) çalışılan: ${fmt(weekWorkMinutes())} (haftalık hedef: ${settings.weeklyGoalMin > 0 ? fmt(settings.weeklyGoalMin) : "yok"})`,
@@ -942,7 +1142,7 @@ function assistantContext(): string {
   const today = blocksOn(now);
   lines.push(today.length ? "Bugünkü program:" : "Bugün programda blok yok.");
   for (const b of today)
-    lines.push(`- ${clockText(b.start)}–${clockText(b.end)} ${b.kind === "fixed" ? `${b.title ?? "Etkinlik"} (sabit etkinlik)` : `${b.subject ?? "Genel çalışma"} çalışması`}`);
+    lines.push(`- ${clockText(b.start)}–${clockText(b.end)} ${b.kind === "fixed" ? `${b.title ?? "Etkinlik"} (sabit etkinlik)` : `${b.subject ?? GENERAL} çalışması`}`);
   const days = lastSevenDays();
   lines.push(`Son 7 gün: ${days.map((d) => `${d.label} ${fmt(d.minutes)}`).join(", ")}`);
   return lines.filter(Boolean).join("\n");
@@ -996,12 +1196,12 @@ function renderMenu(): void {
           const week = weekWorkMinutes(name);
           const info = goal !== undefined
             ? `${formatMinutes(Math.floor(week))} / ${formatMinutes(goal)}${week >= goal ? " ✅" : ""}`
-            : `${formatMinutes(Math.floor(week))} bu hafta`;
+            : t("{m} bu hafta", { m: formatMinutes(Math.floor(week)) });
           const safe = escapeHtml(name);
           return item({
-            attrs: `data-subject="${safe}"`,
+            attrs: `data-subject="${safe}" data-no-i18n`, // proje adı çevrilmesin
             active: focusSubject === name && view === "timer",
-            icon: `<span class="mi-letter">${escapeHtml([...name.trim()][0]?.toLocaleUpperCase("tr") ?? "?")}</span>`,
+            icon: `<span class="mi-letter">${escapeHtml([...name.trim()][0]?.toLocaleUpperCase(LOCALE) ?? "?")}</span>`,
             label: safe,
             note: info,
             disabled: running,
@@ -1053,7 +1253,7 @@ function renderMenu(): void {
   menuRoot.querySelector(".menu-toggle")?.addEventListener("click", () => {
     menuCollapsed = !menuCollapsed;
     try {
-      localStorage.setItem(MENU_COLLAPSED_KEY, menuCollapsed ? "1" : "0");
+      localStorage.setItem(KEYS.menuCollapsed, menuCollapsed ? "1" : "0");
     } catch {
       /* gizli pencerede kaydedilemezse sorun değil */
     }
@@ -1197,8 +1397,10 @@ onGcalChange((change) => {
 
 // Uygulamaya geri dönünce (telefonda sekme değiştirince) ve internet geri gelince eşitle.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) runSync();
+  if (document.hidden) persistActive();
+  else runSync();
 });
+window.addEventListener("pagehide", persistActive); // sekme/uygulama kapanıyor
 window.addEventListener("online", () => runSync());
 
 // ---------- Arkadaşlar ----------
@@ -1220,7 +1422,7 @@ function presenceText(p: Presence | null): string {
   if (p.paused) return "⏸ duraklattı";
   if (p.kind === "break") return "☕ arada";
   const left = Math.max(1, Math.round((p.endsAt - Date.now()) / 60000));
-  if (left > 600) return "🟢 çalışıyor"; // süresiz seans (seçilebilen en uzun süre 600 dk)
+  if (left > SESSION.max) return "🟢 çalışıyor"; // süresiz seans (seçilebilen en uzun süreden fazla)
   return `🟢 çalışıyor · ${left} dk kaldı`;
 }
 
@@ -1321,9 +1523,9 @@ function renderFriends(): void {
     body = `
       <section class="card account">
         <div class="card-title">Kullanıcı adını seç</div>
-        <p class="muted small-note">Arkadaşların seni bu adla bulacak. Küçük harf, rakam ve _ (3-20 karakter).</p>
+        <p class="muted small-note">${t("Arkadaşların seni bu adla bulacak. Küçük harf, rakam ve _ ({min}-{max} karakter).", { min: LENGTH.usernameMin, max: LENGTH.usernameMax })}</p>
         <form id="username-form" class="inline-form">
-          <input id="username-input" type="text" placeholder="örn. ahmet_k" maxlength="20" autocomplete="off" />
+          <input id="username-input" type="text" placeholder="örn. ahmet_k" maxlength="${LENGTH.usernameMax}" autocomplete="off" />
           <button class="small primary" type="submit">Kaydet</button>
         </form>
         ${friendsError ? `<p class="sync-status error">${escapeHtml(friendsError)}</p>` : ""}
@@ -1407,7 +1609,7 @@ function renderFriends(): void {
       <section class="card">
         <div class="card-title">Arkadaş ekle</div>
         <form id="add-friend-form" class="inline-form">
-          <input id="friend-name" type="text" placeholder="kullanıcı adı" maxlength="21" autocomplete="off" />
+          <input id="friend-name" type="text" placeholder="kullanıcı adı" maxlength="${LENGTH.usernameMax + 1}" autocomplete="off" />
           <button class="small primary" type="submit">Ekle</button>
         </form>
         ${outgoing.length ? `<ul class="request-list">${outgoing.map((p) => requestRow(p, "out")).join("")}</ul>` : ""}
@@ -1496,7 +1698,7 @@ window.setInterval(() => {
   if (document.hidden || !authUser) return;
   if (view === "friends") refreshFriends();
   else if (view === "timer") refreshTogether();
-}, 30_000);
+}, EVERY.friends);
 
 // ---------- Hesap ekranı ----------
 
@@ -1513,11 +1715,11 @@ function nameCardHtml(): string {
       <p class="muted small-note">Arkadaşların seni bu adla görür ve bulur; gaz mesajlarında da sana bununla seslenilir.
         Arkadaşlıkların ad değişince bozulmaz.</p>
       <form id="name-form" class="inline-form">
-        <input id="name-input" type="text" maxlength="20" autocomplete="username" autocapitalize="none"
+        <input id="name-input" type="text" maxlength="${LENGTH.usernameMax}" autocomplete="username" autocapitalize="none"
           placeholder="örn. ahmet_k" value="${escapeHtml(myProfile?.username ?? "")}" />
         <button type="submit" class="small primary">Kaydet</button>
       </form>
-      <p class="muted small-note">3-20 karakter: İngilizce harf, rakam ve _.</p>
+      <p class="muted small-note">${t("{min}-{max} karakter: İngilizce harf, rakam ve _.", { min: LENGTH.usernameMin, max: LENGTH.usernameMax })}</p>
     </section>`;
   }
   return `
@@ -1526,7 +1728,7 @@ function nameCardHtml(): string {
       <p class="muted small-note">Gaz mesajlarında sana bu adla seslenilir; bu cihazda saklanır.
         Giriş yapınca arkadaşlarının göreceği bir kullanıcı adı seçebilirsin.</p>
       <form id="name-form" class="inline-form">
-        <input id="name-input" type="text" maxlength="30" autocomplete="given-name"
+        <input id="name-input" type="text" maxlength="${LENGTH.localName}" autocomplete="given-name"
           placeholder="Adın" value="${escapeHtml(localName())}" />
         <button type="submit" class="small primary">Kaydet</button>
       </form>
@@ -1557,10 +1759,10 @@ function bindNameCard(): void {
       myProfile = { id: userId, username: normalizeUsername(input.value) };
       refreshFriends(); // arkadaş listesindeki kendi satırın da yeni adla gelsin
     } else {
-      const name = input.value.trim().slice(0, 30);
+      const name = input.value.trim().slice(0, LENGTH.localName);
       try {
-        if (name) localStorage.setItem(LOCAL_NAME_KEY, name);
-        else localStorage.removeItem(LOCAL_NAME_KEY);
+        if (name) localStorage.setItem(KEYS.displayName, name);
+        else localStorage.removeItem(KEYS.displayName);
       } catch {
         /* gizli pencere */
       }
@@ -1613,8 +1815,8 @@ function renderAccount(): void {
           <label>E-posta
             <input id="auth-email" type="email" autocomplete="email" required />
           </label>
-          <label>Şifre ${signup ? `<span class="muted small-note">(en az 6 karakter)</span>` : ""}
-            <input id="auth-password" type="password" minlength="6" required
+          <label>Şifre ${signup ? `<span class="muted small-note">${t("(en az {n} karakter)", { n: LENGTH.passwordMin })}</span>` : ""}
+            <input id="auth-password" type="password" minlength="${LENGTH.passwordMin}" required
               autocomplete="${signup ? "new-password" : "current-password"}" />
           </label>
           <button type="submit" class="primary" ${authBusy ? "disabled" : ""}>
@@ -1689,7 +1891,7 @@ function renderSubjects(): void {
             return `
               <li class="subject-row">
                 <form class="rename-form inline-form" data-subject="${safe}">
-                  <input name="name" type="text" value="${safe}" maxlength="40" />
+                  <input name="name" type="text" value="${safe}" maxlength="${LENGTH.project}" />
                   <button class="small primary" type="submit">Kaydet</button>
                   <button class="small cancel" type="button">Vazgeç</button>
                 </form>
@@ -1699,7 +1901,7 @@ function renderSubjects(): void {
           return `
             <li class="subject-row">
               <div class="subject-info">
-                <span class="subject-name">${safe}</span>
+                <span class="subject-name">${userText(name)}</span>
                 <span class="muted">${formatMinutes(totals.get(name) ?? 0)} toplam</span>
               </div>
               <div class="subject-actions">
@@ -1719,7 +1921,7 @@ function renderSubjects(): void {
     <section class="card">
       <div class="card-title">Yeni proje</div>
       <form id="add-form" class="inline-form">
-        <input id="add-name" type="text" placeholder="Örn. Analysis I" maxlength="40" />
+        <input id="add-name" type="text" placeholder="Örn. Analysis I" maxlength="${LENGTH.project}" />
         <button class="small primary" type="submit">Ekle</button>
       </form>
     </section>
@@ -1876,13 +2078,13 @@ function renderStats(): void {
         .map(
           (r) => `
         <li class="prow">
-          <i class="chip-dot" style="--c:${r.subject === GENERAL ? "#94a0b8" : projectColor(r.subject)}"></i>
+          <i class="chip-dot" style="--c:${subjectColor(r.subject)}"></i>
           <div class="prow-main">
             <div class="prow-top">
-              <span class="prow-name">${escapeHtml(r.subject)}</span>
+              <span class="prow-name">${subjectText(r.subject)}</span>
               <strong>${formatMinutes(r.weekMin)}</strong>
             </div>
-            <div class="bar thin"><div class="fill" style="width:${(r.weekMin / maxWeek) * 100}%;background:${r.subject === GENERAL ? "#94a0b8" : projectColor(r.subject)}"></div></div>
+            <div class="bar thin"><div class="fill" style="width:${(r.weekMin / maxWeek) * 100}%;background:${subjectColor(r.subject)}"></div></div>
             <div class="prow-sub">bugün ${formatMinutes(r.todayMin)} · toplam ${formatMinutes(r.totalMin)}</div>
           </div>
         </li>`,
@@ -1912,12 +2114,13 @@ function renderStats(): void {
     </section>
     <section class="card">
       <div class="card-head">
-        <div class="card-title">Projelere göre</div>
-        <span class="muted card-meta">bu hafta</span>
+        <div class="card-title">Projelere göre <span class="muted">${t("· bu hafta")}</span></div>
+        <button type="button" id="manual-add" class="small ghost">+ Elle süre ekle</button>
       </div>
       <ul class="prows">${projectRows}</ul>
     </section>
     ${weekPlanCardHtml(authUser?.id)}`;
+  document.querySelector("#manual-add")!.addEventListener("click", () => openManualModal(undefined));
 }
 
 // ---------- Hedefler sayfası ----------
@@ -1945,7 +2148,7 @@ function miniRingHtml(pct: number, met: boolean): string {
 }
 
 /** Hedef düzenleme kutusu. unit: "dk" ya da "sa" (haftalık hedefler saat olarak yazılır). */
-function goalEditorHtml(key: string, currentMin: number, unit: "dk" | "sa", presets: number[], canRemove: boolean): string {
+function goalEditorHtml(key: string, currentMin: number, unit: "dk" | "sa", presets: readonly number[], canRemove: boolean): string {
   const value = unit === "sa" ? Math.round((currentMin / 60) * 10) / 10 : currentMin;
   return `
     <div class="goal-editor" data-key="${escapeHtml(key)}">
@@ -1971,7 +2174,7 @@ function goalEditorHtml(key: string, currentMin: number, unit: "dk" | "sa", pres
 function remainingText(done: number, goal: number, met: boolean): string {
   if (goal <= 0) return "";
   if (met) return t("Hedef tamam, <b>+{m}</b> bonus", { m: formatMinutes(done - goal) });
-  return `Hedefe <b>${formatMinutes(goal - done)}</b> kaldı`;
+  return t("Hedefe <b>{m}</b> kaldı", { m: formatMinutes(goal - done) });
 }
 
 function renderGoals(): void {
@@ -2012,8 +2215,8 @@ function renderGoals(): void {
         ${
           editing
             ? kind === "daily"
-              ? goalEditorHtml("daily", info.goal, "dk", [60, 120, 180, 240, 300], false)
-              : goalEditorHtml("weekly", info.goal, "sa", [5, 10, 15, 20, 30], false)
+              ? goalEditorHtml("daily", info.goal, GOALS.daily.unit, GOALS.daily.presets, false)
+              : goalEditorHtml("weekly", info.goal, GOALS.weekly.unit, GOALS.weekly.presets, false)
             : ""
         }
       </article>`;
@@ -2035,7 +2238,7 @@ function renderGoals(): void {
               <i class="chip-dot" style="--c:${projectColor(name)}"></i>
               <div class="prow-main">
                 <div class="prow-top">
-                  <span class="prow-name">${escapeHtml(name)} ${met ? "✅" : ""}</span>
+                  <span class="prow-name">${userText(name)} ${met ? "✅" : ""}</span>
                   <span class="pgoal-nums">${goal !== undefined ? `<b>${formatMinutes(done)}</b> / ${formatMinutes(goal)}` : `<span class="muted">${done > 0 ? `${formatMinutes(done)} · ` : ""}hedef yok</span>`}</span>
                 </div>
                 ${goal !== undefined ? `<div class="bar thin"><div class="fill" style="width:${pct}%"></div></div>` : ""}
@@ -2048,7 +2251,7 @@ function renderGoals(): void {
                     : `<button class="small ghost" data-gedit="${escapeHtml(key)}">+ Hedef</button>`
               }
             </div>
-            ${editing ? goalEditorHtml(key, goal ?? 300, "sa", [2, 4, 6, 8, 10], goal !== undefined) : ""}
+            ${editing ? goalEditorHtml(key, goal ?? GOALS.projectDefaultMin, GOALS.project.unit, GOALS.project.presets, goal !== undefined) : ""}
           </li>`;
         })
         .join("")
@@ -2233,10 +2436,11 @@ function checkBlockStart(): void {
     }
   }
 }
-window.setInterval(checkBlockStart, 20_000);
+window.setInterval(checkBlockStart, EVERY.blockCheck);
 
 startI18n(); // önce çevirmen: sonra çizilen her şey seçilen dilde görünür
 render();
+whenOwner(restoreActive); // yarım kalmış seans varsa geri gelsin
 initLanding();
 initPwa(() => renderMenu());
 
@@ -2246,6 +2450,7 @@ initPwa(() => renderMenu());
 getCurrentUser().then((user) => {
   authUser = user;
   if (view === "account") render();
+  publishPresence(); // geri gelen seans arkadaşlara da görünsün
   runSync();
   refreshFriends(); // istek sayısı menüde, kullanıcı adı hazır olsun
   refreshTogether();

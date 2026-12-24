@@ -8,6 +8,7 @@
 //   - Groq yolu: yazı tarayıcıda çıkarılır (extract.ts) ve `pages` alanına kaydedilir.
 
 import { aiFetch } from "./aiApi";
+import { FILES } from "./config";
 
 export interface Material {
   id: string;
@@ -22,8 +23,15 @@ export interface Material {
   pages?: string[]; // çıkarılmış sayfa yazıları (Groq yolu; bir kez okunur)
 }
 
-export const ACCEPT = ".pdf,.txt,.md,.csv,image/png,image/jpeg,image/webp,image/heic,image/heif";
-export const MAX_SIZE = 50 * 1024 * 1024;
+// Dosya seçicinin "accept" listesi: resimler tür adıyla (telefonda galeri açılsın), gerisi uzantıyla.
+export const ACCEPT = [...new Set(FILES.types.map((f) => (f.mime.startsWith("image/") ? f.mime : `.${f.ext}`)))].join(",");
+
+const typeOf = (name: string) => FILES.types.find((f) => f.ext === name.toLowerCase().split(".").pop());
+
+/** Bu dosya materyal olabilir mi (türü listede ve çok büyük değil)? */
+export function acceptable(file: File): boolean {
+  return typeOf(file.name) !== undefined && file.size <= FILES.maxMb * 1024 * 1024;
+}
 
 // ---------- IndexedDB (küçük bir sarmalayıcı) ----------
 // IndexedDB eski tarz "olay" (callback) arayüzü kullanıyor; Promise'e çeviriyoruz ki await yazabilelim.
@@ -85,7 +93,7 @@ export async function addMaterial(file: File, folder?: string): Promise<Material
     folder,
     id: crypto.randomUUID(),
     name: file.name,
-    mimeType: file.type || guessType(file.name),
+    mimeType: file.type || typeOf(file.name)?.mime || "application/octet-stream",
     size: file.size,
     addedAt: Date.now(),
     active: true,
@@ -113,14 +121,6 @@ export async function savePages(id: string, pages: string[]): Promise<void> {
 export async function removeMaterial(id: string): Promise<void> {
   await tx("readwrite", (s) => s.delete(id));
   cache = (await loadMaterials()).filter((x) => x.id !== id);
-}
-
-function guessType(name: string): string {
-  const ext = name.toLowerCase().split(".").pop() ?? "";
-  return (
-    { pdf: "application/pdf", txt: "text/plain", md: "text/plain", csv: "text/csv", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" }[ext] ??
-    "application/octet-stream"
-  );
 }
 
 // ---------- Servise yükleme ----------

@@ -8,6 +8,8 @@
 // Seanslar gibi önce bu cihazda (localStorage) tutulur, giriş yapılmışsa sync.ts buluta eşitler.
 // Silinen blok listeden çıkarılmaz, deleted = true olur (öbür cihaz da "silindi" diye öğrensin).
 
+import { KEYS } from "./config";
+import { LOCALE } from "./i18n";
 import { dayKey, startOfWeek } from "./storage";
 
 export interface Block {
@@ -23,12 +25,15 @@ export interface Block {
   deleted?: boolean;
 }
 
-const BLOCKS_KEY = "gazzla.timetable";
-const PENDING_KEY = "gazzla.pendingTimetable";
-const OWNER_KEY = "gazzla.timetableSyncOwner";
+const BLOCKS_KEY = KEYS.timetable;
+const PENDING_KEY = KEYS.pendingTimetable;
+const OWNER_KEY = KEYS.timetableSyncOwner;
 
-export const DAY_NAMES = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
-export const DAY_SHORT = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
+// Gün adları seçilen dilde, tarayıcının takviminden (0 = pazartesi; 5 Ocak 2026 bir pazartesiydi).
+const dayList = (weekday: "long" | "short") =>
+  Array.from({ length: 7 }, (_, i) => new Date(2026, 0, 5 + i).toLocaleDateString(LOCALE, { weekday }));
+export const DAY_NAMES = dayList("long");
+export const DAY_SHORT = dayList("short");
 
 // ---------- Kaydetme ----------
 

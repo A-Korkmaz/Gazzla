@@ -3,10 +3,11 @@
 //   - `npm run dev`'de: aynı fonksiyon yerelde (vite.config.ts), giriş gerekmez.
 // Ülke fişi: Netlify'daki /api/geo fonksiyonu kullanıcının ülkesini imzalayıp verir; biz onu sunucuya iletiriz.
 
-import { supabase, SUPABASE_KEY, SUPABASE_URL } from "./supabase";
+import { SERVICES } from "./config";
+import { supabase } from "./supabase";
 
 const DEV = import.meta.env.DEV;
-const BASE = DEV ? "/api/gazzla-ai" : `${SUPABASE_URL}/functions/v1/gazzla-ai`;
+const BASE = DEV ? "/api/gazzla-ai" : `${SERVICES.supabaseUrl}/functions/v1/${SERVICES.aiFunction}`;
 
 let geo: { token: string | null; exp: number } | undefined;
 
@@ -15,7 +16,7 @@ async function geoToken(): Promise<string | null> {
   if (DEV) return null;
   if (geo && geo.exp - Date.now() > 10 * 60_000) return geo.token;
   try {
-    const res = await fetch("/api/geo", { cache: "no-store" });
+    const res = await fetch(SERVICES.geoPath, { cache: "no-store" });
     const j = (await res.json()) as { token?: string | null };
     const token = j.token ?? null;
     geo = { token, exp: Number(token?.split(".")[1]) || Date.now() + 3600_000 };
@@ -33,7 +34,7 @@ export async function aiFetch(route: string, body: BodyInit, contentType = "appl
     const token = data.session?.access_token;
     if (!token) throw new Error("not-signed-in");
     headers.Authorization = `Bearer ${token}`;
-    headers.apikey = SUPABASE_KEY;
+    headers.apikey = SERVICES.supabaseKey;
     const g = await geoToken();
     if (g) headers["x-gazzla-geo"] = g;
   }

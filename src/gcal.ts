@@ -13,7 +13,9 @@
 // tarayıcı oradan 1 saatlik erişim anahtarı alır. Bu yüzden Google bağlantısı için Gazzla girişi gerekir.
 
 import { supabase } from "./supabase";
-import { dayKey, GENERAL, loadSubjects } from "./storage";
+import { APP, KEYS, NEUTRAL_COLOR, SERVICES } from "./config";
+import { t } from "./i18n";
+import { dayKey, findSubject, GENERAL } from "./storage";
 import { loadAllBlocks, mondayOf, putBlock, deleteBlock, weekdayOf, type Block } from "./timetable";
 import { clockText } from "./util";
 
@@ -22,7 +24,7 @@ import { clockText } from "./util";
  * Gizli değil: tarayıcıda zaten görünür. Gizli olan "client secret" sunucuda (Supabase Secrets).
  * Boşsa Google bölümü hiç gösterilmez.
  */
-export const GOOGLE_CLIENT_ID: string = "338053954914-m8ci04o7d7oud5j2pj8i8jbbft057sjf.apps.googleusercontent.com";
+export const GOOGLE_CLIENT_ID = SERVICES.googleClientId;
 
 const SCOPES = [
   "https://www.googleapis.com/auth/calendar.app.created", // yalnız kendi oluşturduğu "Gazzla" takvimine yazar
@@ -30,7 +32,7 @@ const SCOPES = [
   "https://www.googleapis.com/auth/calendar.calendarlist.readonly", // takvim listesini okur
 ];
 const API = "https://www.googleapis.com/calendar/v3";
-const CALENDAR_NAME = "Gazzla";
+const CALENDAR_NAME = APP.name;
 
 // ---------- Durum (bu cihazda) ----------
 
@@ -49,9 +51,9 @@ interface GcalState {
   lastSync?: number;
 }
 
-const STATE_KEY = "gazzla.gcal";
-const EXT_KEY = "gazzla.gcalExternal";
-const PROBE_KEY = "gazzla.gcalProbe"; // "bu hesap başka cihazda bağlanmış mı?" en son ne zaman bakıldı
+const STATE_KEY = KEYS.gcal;
+const EXT_KEY = KEYS.gcalExternal;
+const PROBE_KEY = KEYS.gcalProbe; // "bu hesap başka cihazda bağlanmış mı?" en son ne zaman bakıldı
 
 function loadState(userId: string): GcalState {
   try {
@@ -126,7 +128,8 @@ async function callAuth(body: Record<string, string>): Promise<{ access_token?: 
     no_refresh_token:
       "Google uzun süreli izni vermedi. Google hesabın → Güvenlik → Üçüncü taraf erişimi'nden Gazzla'yı kaldırıp tekrar bağlan.",
   };
-  const msg = messages[code] ?? (error.message.includes("Failed to send") ? "Sunucuya ulaşılamadı (gcal-auth kurulu mu?)." : error.message);
+  const known = messages[code] ?? (error.message.includes("Failed to send") ? "Sunucuya ulaşılamadı." : undefined);
+  const msg = known ? t(known) : error.message;
   throw new GcalError(code || "auth_error", msg);
 }
 
@@ -299,7 +302,7 @@ function blockToEvent(b: Block): Record<string, unknown> {
   const endDate = b.end >= 1440 ? addDays(date, 1) : date;
   const event: Record<string, unknown> = {
     summary: b.kind === "fixed" ? (b.title ?? "Etkinlik") : (b.subject ?? GENERAL),
-    description: b.kind === "study" ? "Gazzla çalışma bloğu" : "Gazzla programından",
+    description: b.kind === "study" ? t("Gazzla çalışma bloğu") : t("Gazzla programından"),
     start: { dateTime: `${date}T${clockText(b.start)}:00`, timeZone: tz },
     end: { dateTime: `${endDate}T${clockText(b.end % 1440)}:00`, timeZone: tz },
     extendedProperties: { private: { gazzlaId: b.id } },
@@ -323,9 +326,7 @@ function eventTimes(ev: GEvent): Pick<Block, "start" | "end" | "weekday" | "date
 
 /** Başlık bir projenin adıysa o proje (büyük/küçük harf fark etmez). */
 export function matchProject(title: string | undefined): string | undefined {
-  const t = (title ?? "").trim().toLocaleLowerCase("tr");
-  if (!t) return undefined;
-  return loadSubjects().find((p) => p.toLocaleLowerCase("tr") === t);
+  return findSubject(title);
 }
 
 // ---------- Eşitleme ----------
@@ -405,7 +406,7 @@ async function ensureCalendar(userId: string, st: GcalState): Promise<void> {
 
   const cal = await api<{ id: string }>(userId, "POST", "/calendars", {
     summary: CALENDAR_NAME,
-    description: "Gazzla çalışma programı. Gazzla uygulamasıyla kendiliğinden eşitlenir.",
+    description: t("Gazzla çalışma programı. Gazzla uygulamasıyla kendiliğinden eşitlenir."),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   st.calendarId = cal.id;
@@ -610,7 +611,7 @@ export function fetchExternal(userId: string, weekOffset: number, force = false)
           // Google'da işaretli (görünen) takvimler; "Gazzla" takviminin kendisi hariç.
           list: (r.items ?? [])
             .filter((c) => c.selected && !c.deleted && c.summary !== CALENDAR_NAME)
-            .map((c) => ({ id: c.id, name: c.summaryOverride ?? c.summary ?? "Takvim", color: c.backgroundColor ?? "#94a0b8" })),
+            .map((c) => ({ id: c.id, name: c.summaryOverride ?? c.summary ?? "Takvim", color: c.backgroundColor ?? NEUTRAL_COLOR })),
         };
       }
       const timeMin = monday.toISOString();

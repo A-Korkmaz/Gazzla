@@ -9,6 +9,7 @@
 // C++ benzetmesi: localStorage bir önbellek (cache), Supabase de asıl depo;
 // sync() ikisini tutarlı hale getiren fonksiyon.
 
+import { t } from "./i18n";
 import { supabase } from "./supabase";
 import {
   clearPending,
@@ -353,7 +354,7 @@ async function syncTimetable(userId: string): Promise<string | undefined> {
 
 function explain(error: { code?: string; message: string }, table = "sessions"): string {
   if (error.code === "PGRST205" || error.code === "42P01")
-    return `Supabase'de '${table}' tablosu yok. SQL'i SQL Editor'de çalıştırdın mı?`;
-  if (error.message.toLowerCase().includes("failed to fetch")) return "İnternete bağlanılamadı, sonra tekrar denenecek.";
+    return t("Sunucuda '{tablo}' tablosu yok (SQL çalıştırılmamış).", { tablo: table });
+  if (error.message.toLowerCase().includes("failed to fetch")) return t("İnternete bağlanılamadı, sonra tekrar denenecek.");
   return error.message;
 }

@@ -2,10 +2,13 @@
 // Arkadaşlar kısmına geçince bu dosyanın yerini Supabase alacak;
 // uygulamanın geri kalanı sadece bu fonksiyonları kullandığı için değişmeyecek.
 
+import { GENERAL, KEYS } from "./config";
+import { LOCALE } from "./i18n";
 import { DEFAULT_SETTINGS, type Session, type Settings } from "./types";
+import { sameName } from "./util";
 
-const SESSIONS_KEY = "gazzla.sessions";
-const SETTINGS_KEY = "gazzla.settings";
+const SESSIONS_KEY = KEYS.sessions;
+const SETTINGS_KEY = KEYS.settings;
 
 export function loadSessions(): Session[] {
   const raw = localStorage.getItem(SESSIONS_KEY);
@@ -19,6 +22,23 @@ export function addSession(session: Session): void {
   markPending([session.id]); // hesaba yüklenecekler listesine ekle
 }
 
+/**
+ * Kaydı geri alır. Silmek yerine süresini sıfırlıyoruz: bulut ve öbür cihazlar da sıradan bir
+ * değişiklik gibi öğrensin (silinen satır öbür cihazdan geri gelirdi).
+ */
+export function cancelSession(id: string): void {
+  saveSessions(loadSessions().map((s) => (s.id === id ? { ...s, durationMs: 0 } : s)));
+  markPending([id]);
+}
+
+/** Verilen gündeki toplam çalışma (dakika). */
+export function workMinutesOn(day: string): number {
+  const ms = loadSessions()
+    .filter((s) => s.kind === "work" && dayKey(new Date(s.startedAt)) === day)
+    .reduce((sum, s) => sum + s.durationMs, 0);
+  return ms / 60_000;
+}
+
 /** Tüm kayıt listesini yazar (eşitleme sırasında buluttan gelenlerle birleştirilmiş liste). */
 export function saveSessions(sessions: Session[]): void {
   localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
@@ -28,8 +48,8 @@ export function saveSessions(sessions: Session[]): void {
 // "Bekleyenler": bu cihazda eklenmiş ya da değişmiş ama henüz Supabase'e yüklenmemiş kayıtların kimlikleri.
 // İnternet yokken de seans kaydedebilmek için önce buraya yazıyoruz, bağlantı olunca yükleniyor.
 
-const PENDING_KEY = "gazzla.pendingSync";
-const SYNC_OWNER_KEY = "gazzla.syncOwner"; // bu cihazdaki kayıtların hangi hesaba ait olduğu
+const PENDING_KEY = KEYS.pendingSync;
+const SYNC_OWNER_KEY = KEYS.syncOwner; // bu cihazdaki kayıtların hangi hesaba ait olduğu
 
 export function loadPending(): string[] {
   const raw = localStorage.getItem(PENDING_KEY);
@@ -131,7 +151,7 @@ export interface SubjectStats {
   totalMin: number;
 }
 
-export const GENERAL = "Genel çalışma";
+export { GENERAL };
 
 /** Bu haftanın pazartesi 00:00'ı. */
 export function startOfWeek(): Date {
@@ -162,7 +182,7 @@ export function statsBySubject(): SubjectStats[] {
   const map = new Map<string, SubjectStats>();
 
   for (const s of loadSessions()) {
-    if (s.kind !== "work") continue;
+    if (s.kind !== "work" || !s.durationMs) continue; // süresi 0 = geri alınmış kayıt
     const name = s.subject ?? GENERAL;
     const row = map.get(name) ?? { subject: name, todayMin: 0, weekMin: 0, totalMin: 0 };
     const min = s.durationMs / 60000;
@@ -185,12 +205,11 @@ export function weekPauseCount(): number {
 /** Son 7 günün her biri için çalışma dakikası (eskiden yeniye). subject verilirse sadece o ders. */
 export function lastSevenDays(subject?: string): { label: string; minutes: number }[] {
   const byDay = workMinutesByDay(subject);
-  const names = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
   const result = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    result.push({ label: i === 0 ? "Bugün" : names[d.getDay()], minutes: byDay.get(dayKey(d)) ?? 0 });
+    result.push({ label: i === 0 ? "Bugün" : d.toLocaleDateString(LOCALE, { weekday: "short" }), minutes: byDay.get(dayKey(d)) ?? 0 });
   }
   return result;
 }
@@ -198,7 +217,7 @@ export function lastSevenDays(subject?: string): { label: string; minutes: numbe
 // ---------- Ders listesi ----------
 // Dersler artık ayrı bir listede tutuluyor (Dersler ekranından yönetiliyor).
 
-const SUBJECTS_KEY = "gazzla.subjects";
+const SUBJECTS_KEY = KEYS.subjects;
 
 export function loadSubjects(): string[] {
   const raw = localStorage.getItem(SUBJECTS_KEY);
@@ -210,10 +229,15 @@ function saveSubjects(subjects: string[]): void {
   localStorage.setItem(SUBJECTS_KEY, JSON.stringify(subjects));
 }
 
+/** Adı bu olan proje (büyük/küçük harf fark etmez) ya da undefined. */
+export function findSubject(name: string | undefined): string | undefined {
+  return name?.trim() ? loadSubjects().find((s) => sameName(s, name)) : undefined;
+}
+
 /** Yeni ders ekler. Aynı isim zaten varsa false döner. */
 export function addSubject(name: string): boolean {
   const list = loadSubjects();
-  if (list.some((s) => s.toLowerCase() === name.toLowerCase())) return false;
+  if (list.some((s) => sameName(s, name))) return false;
   list.push(name);
   saveSubjects(list);
   markPendingProjects([name]);
@@ -233,7 +257,7 @@ export function removeSubject(name: string): void {
 /** Dersin adını değiştirir; geçmiş seanslar da yeni adla güncellenir. */
 export function renameSubject(oldName: string, newName: string): boolean {
   const list = loadSubjects();
-  if (list.some((s) => s !== oldName && s.toLowerCase() === newName.toLowerCase())) return false;
+  if (list.some((s) => s !== oldName && sameName(s, newName))) return false;
   saveSubjects(list.map((s) => (s === oldName ? newName : s)));
   markPendingProjects([oldName, newName]); // bulutta: eski ad silindi, yeni ad eklendi
   // Hedefi de yeni ada taşı.
@@ -258,7 +282,7 @@ export function renameSubject(oldName: string, newName: string): boolean {
 // Kayıt şekli: { "Analysis I": 300, "Informatik II": 240 }
 // C++'taki std::map<std::string, int> gibi; JSON'a doğrudan yazılabildiği için düz nesne kullanıyoruz.
 
-const SUBJECT_GOALS_KEY = "gazzla.subjectGoals";
+const SUBJECT_GOALS_KEY = KEYS.subjectGoals;
 
 export function loadSubjectGoals(): Record<string, number> {
   const raw = localStorage.getItem(SUBJECT_GOALS_KEY);
@@ -283,8 +307,8 @@ export function setSubjectGoal(name: string, minutes: number | undefined): void 
 // Seanslardaki "bekleyenler" listesinin aynısı, ama kimlik yerine proje ADLARINI tutar.
 // Bir ad buradaysa: o projenin bu cihazdaki hali (var/silindi, hedefi, sırası) henüz yüklenmedi.
 
-const PENDING_PROJECTS_KEY = "gazzla.pendingProjects";
-const PROJECTS_OWNER_KEY = "gazzla.projectsSyncOwner"; // projeler en son hangi hesapla eşitlendi
+const PENDING_PROJECTS_KEY = KEYS.pendingProjects;
+const PROJECTS_OWNER_KEY = KEYS.projectsSyncOwner; // projeler en son hangi hesapla eşitlendi
 
 export function loadPendingProjects(): string[] {
   const raw = localStorage.getItem(PENDING_PROJECTS_KEY);

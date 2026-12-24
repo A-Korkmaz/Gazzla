@@ -3,9 +3,10 @@
 // - Telefona kurulmuş (ana ekrandan açılan) uygulamada hiç kendiliğinden açılmaz.
 // - Üst çubuktaki logoya tıklayınca ya da adrese ?tanitim eklenince yeniden açılır.
 import "./landing.css";
-import { bindLangPicker, langPickerHtml } from "./i18n";
+import { APP, KEYS } from "./config";
+import { bindLangPicker, langPickerHtml, t } from "./i18n";
 
-const SEEN_KEY = "gazzla.seenLanding";
+const SEEN_KEY = KEYS.seenLanding;
 
 function isStandalone(): boolean {
   return (
@@ -180,7 +181,7 @@ function landingHtml(): string {
   </section>
 
   <footer class="lp-footer">
-    <span>Gazzla · Ahmet Emre Korkmaz ve arkadaşları için yapıldı</span>
+    <span>${t("Gazzla · {ad} ve arkadaşları için yapıldı", { ad: APP.author })}</span>
     <a href="#" data-lp-top>Başa dön ↑</a>
   </footer>`;
 }

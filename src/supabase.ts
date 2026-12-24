@@ -3,17 +3,10 @@
 // kullanılan tek bir bağlantı nesnesi (global bir "client").
 
 import { createClient } from "@supabase/supabase-js";
+import { LENGTH, SERVICES } from "./config";
+import { t } from "./i18n";
 
-// Projenin adresi ve "publishable" (eski adıyla anon) anahtarı.
-// Bu anahtar herkese açık olacak şekilde tasarlandı: tarayıcıya giden her uygulamada zaten görünür.
-// Verileri koruyan şey anahtarı gizlemek değil, Supabase'deki RLS kuralları.
-// (Asla buraya "secret" ya da "service_role" anahtarı koyma; o gerçekten gizli.)
-const url = "https://oeloqmdhffbehavolwik.supabase.co";
-const key = "sb_publishable_rbHGP0wdh0D5xxkw5_CDjA_k8OM2TzI";
-
-export const supabase = createClient(url, key);
-export const SUPABASE_URL = url;
-export const SUPABASE_KEY = key;
+export const supabase = createClient(SERVICES.supabaseUrl, SERVICES.supabaseKey);
 
 /**
  * Sadece bağlantıyı denemek için: henüz hiç tablo yok, o yüzden olmayan bir tabloyu soruyoruz.
@@ -87,7 +80,7 @@ function translateAuthError(message: string): string {
   if (m.includes("invalid login credentials")) return "E-posta ya da şifre yanlış.";
   if (m.includes("email not confirmed")) return "Önce e-postana gelen onay linkine tıkla.";
   if (m.includes("already registered")) return "Bu e-postayla zaten bir hesap var. Giriş yapmayı dene.";
-  if (m.includes("password should be at least")) return "Şifre en az 6 karakter olmalı.";
+  if (m.includes("password should be at least")) return t("Şifre en az {n} karakter olmalı.", { n: LENGTH.passwordMin });
   if (m.includes("invalid") && m.includes("email")) return "E-posta adresi geçersiz görünüyor.";
   if (m.includes("rate limit") || m.includes("too many")) return "Çok fazla deneme oldu. Biraz bekleyip tekrar dene.";
   if (m.includes("failed to fetch") || m.includes("network")) return "İnternete bağlanılamadı.";

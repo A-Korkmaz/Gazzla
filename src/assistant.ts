@@ -14,35 +14,39 @@
 // main.ts'teki ortak şeyleri bir "ctx" nesnesiyle alıyoruz (timetableView.ts'teki gibi).
 
 import { toast } from "./effects";
+import { AI, BLOCK, FILES, GENERAL, KEYS, LENGTH, SESSION } from "./config";
 import { LANG, LOCALE, t as T } from "./i18n";
+import { LANGS } from "./lang";
 
 /** Modelin cevap dili (sistem komutları Türkçe yazılı; model kullanıcının seçtiği dilde cevap verir). */
-const AI_LANG = LANG === "en" ? "İngilizce" : LANG === "de" ? "Almanca" : "Türkçe";
+const AI_LANG = LANGS[LANG].aiName;
+/** Modele yazılan metinlerdeki tarihlerin dili: komutlar Türkçe olduğu için hep Türkçe (ekrandakiler LOCALE). */
+export const PROMPT_LOCALE = LANGS.tr.locale;
 function langRule(): string {
-  if (LANG === "tr") return "";
-  const name = LANG === "en" ? "English" : "German (Deutsch)";
+  const name = LANGS[LANG].aiRule;
+  if (!name) return "";
   return `IMPORTANT: The app is set to ${name}. Always reply in ${name} (unless the user clearly writes in another language). Tool arguments stay as specified.`;
 }
 import { aiFetch, loadStatus, spent, statusNow } from "./aiApi";
 import { extractPages, pickContext } from "./extract";
 import {
   ACCEPT,
+  acceptable,
   addMaterial,
   ensureUploaded,
   imageToDataUrl,
   isUploading,
   loadMaterials,
   materialsNow,
-  MAX_SIZE,
   removeMaterial,
   setActive,
   setFolderActive,
   sizeText,
   type Material,
 } from "./study";
-import { dayKey, loadSubjects } from "./storage";
+import { dayKey, findSubject, loadSubjects } from "./storage";
 import { DAY_NAMES, putBlock, weekdayOf, type Block } from "./timetable";
-import { clockText, escapeHtml } from "./util";
+import { clockText, escapeHtml, subjectText, userText } from "./util";
 
 export interface AssistantCtx {
   app: HTMLElement;
@@ -87,7 +91,7 @@ type Msg = {
 // İki mod, Claude'daki model seçici gibi: "Koç" (hızlı sohbet, program, ses) ve "Ders asistanı"
 // (materyaller, sınav çözme). Her modun kendi sohbeti var.
 type Mode = "coach" | "study";
-const MODE_KEY = "gazzla.aiMode";
+const MODE_KEY = KEYS.aiMode;
 let mode: Mode = (() => {
   try {
     return localStorage.getItem(MODE_KEY) === "study" ? "study" : "coach";
@@ -107,8 +111,7 @@ interface Chat {
   updatedAt: number;
   msgs: Msg[];
 }
-const CHATS_KEY = "gazzla.aiChats";
-const MAX_CHATS = 20;
+const CHATS_KEY = KEYS.aiChats;
 
 function newChat(): Chat {
   return { id: crypto.randomUUID(), title: "", updatedAt: Date.now(), msgs: [] };
@@ -136,13 +139,13 @@ function saveChat(m: Mode): void {
     .map(({ image, note: _note, ...rest }) => (image ? { ...rest, content: `${rest.content}\n[görsel]` } : rest));
   if (!msgs.length) return;
   const first = msgs.find((x) => x.role === "user");
-  const entry: Chat = { id: c.id, title: (first?.content ?? "Sohbet").replace(/\s+/g, " ").slice(0, 60), updatedAt: Date.now(), msgs };
-  chats[m] = [entry, ...chats[m].filter((x) => x.id !== c.id)].slice(0, MAX_CHATS);
+  const entry: Chat = { id: c.id, title: (first?.content ?? "Sohbet").replace(/\s+/g, " ").slice(0, AI.chatTitle), updatedAt: Date.now(), msgs };
+  chats[m] = [entry, ...chats[m].filter((x) => x.id !== c.id)].slice(0, AI.maxChats);
   try {
     localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
   } catch {
     // Depo doluysa eski sohbetleri at ve yeniden dene.
-    chats[m] = chats[m].slice(0, 5);
+    chats[m] = chats[m].slice(0, AI.maxChatsWhenFull);
     try {
       localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
     } catch {
@@ -161,7 +164,7 @@ function deleteChat(m: Mode, id: string): void {
 }
 
 /** Bu kadar mesajdan sonra "yeni sohbete geç" önerisi çıkar (her soruda bütün sohbet yeniden gönderiliyor). */
-const NUDGE_AT: Record<Mode, number> = { coach: 8, study: 6 };
+const NUDGE_AT: Record<Mode, number> = AI.nudgeAt;
 let busy = false;
 let pendingImage: string | undefined; // ders asistanı: bir sonraki mesajla gidecek fotoğraf
 let matsOpen = true; // materyal listesi açık mı
@@ -187,7 +190,7 @@ function upcomingDays(): string {
   const out: string[] = [];
   const d = new Date();
   for (let i = 0; i < 14; i++) {
-    out.push(`${dayKey(d)} ${DAY_NAMES[weekdayOf(d)]}${i === 0 ? " (bugün)" : i === 1 ? " (yarın)" : ""}`);
+    out.push(`${dayKey(d)} ${d.toLocaleDateString(PROMPT_LOCALE, { weekday: "long" })}${i === 0 ? " (bugün)" : i === 1 ? " (yarın)" : ""}`);
     d.setDate(d.getDate() + 1);
   }
   return out.join(", ");
@@ -286,7 +289,7 @@ const TOOLS = [
       parameters: {
         type: "object",
         properties: {
-          minutes: { type: "integer", minimum: 1, maximum: 600, description: "Seansın süresi, dakika" },
+          minutes: { type: "integer", minimum: SESSION.min, maximum: SESSION.max, description: "Seansın süresi, dakika" },
           project: { type: "string", description: "Proje adı, listeden aynen; yoksa boş (genel çalışma)" },
           start: { type: "boolean", description: "Kullanıcı şimdi başlatmak istiyorsa true, sadece hazırlamak için false" },
         },
@@ -320,11 +323,6 @@ function toProposal(argsJson: string): Proposal {
   } catch {
     /* bozuk JSON: hiç blok yok sayılır */
   }
-  const projects = loadSubjects();
-  const findProject = (name: unknown) => {
-    const t = String(name ?? "").trim().toLocaleLowerCase("tr");
-    return t ? projects.find((p) => p.toLocaleLowerCase("tr") === t) : undefined;
-  };
 
   const blocks: Block[] = [];
   let skipped = 0;
@@ -343,12 +341,12 @@ function toProposal(argsJson: string): Proposal {
       if (given && (weekday === undefined || givenDay === weekday) && given >= dayKey(new Date())) date = given;
       else if (weekday !== undefined && start !== undefined) date = nextDateOf(weekday, start);
     }
-    if (start === undefined || end === undefined || end - start < 10 || weekday === undefined || (!repeat && !date)) {
+    if (start === undefined || end === undefined || end - start < BLOCK.min || weekday === undefined || (!repeat && !date)) {
       skipped++;
       continue;
     }
-    const project = r.kind === "study" ? findProject(r.project ?? r.title) : undefined;
-    const title = String(r.title ?? r.project ?? "").trim().slice(0, 80);
+    const project = r.kind === "study" ? findSubject(String(r.project ?? r.title ?? "")) : undefined;
+    const title = String(r.title ?? r.project ?? "").trim().slice(0, LENGTH.blockTitle);
     if (!project && !title) {
       skipped++;
       continue;
@@ -383,11 +381,12 @@ function whenText(b: Block): string {
     const [y, m, d] = b.date.split("-").map(Number);
     return new Date(y, m - 1, d).toLocaleDateString(LOCALE, { weekday: "short", day: "numeric", month: "short" });
   }
-  return `Her ${DAY_NAMES[b.weekday ?? 0].toLocaleLowerCase("tr")}`;
+  const day = DAY_NAMES[b.weekday ?? 0];
+  return T("Her {gun}", { gun: LANG === "tr" ? day.toLocaleLowerCase(LOCALE) : day }); // Türkçede gün adı küçük yazılır
 }
 
 function blockName(b: Block): string {
-  return b.kind === "study" ? (b.subject ?? "Genel çalışma") : (b.title ?? "Etkinlik");
+  return b.kind === "study" ? (b.subject ?? GENERAL) : (b.title ?? "Etkinlik");
 }
 
 /** Öneriyi geçmişte modele hatırlatmak için kısa metin. */
@@ -405,11 +404,11 @@ function runSession(ctx: AssistantCtx, argsJson: string, userText: string): Sess
   } catch {
     /* bozuksa varsayılanlar */
   }
-  const minutes = Math.min(600, Math.max(1, Math.round(Number(a.minutes) || 50)));
+  const minutes = Math.min(SESSION.max, Math.max(SESSION.min, Math.round(Number(a.minutes) || SESSION.aiDefault)));
   const project = typeof a.project === "string" && a.project.trim() ? a.project.trim() : undefined;
   // Model bazen "hazırla" deyince de başlatıyor. Güvenlik kemeri: kullanıcının mesajında açık bir başlatma
-  // isteği yoksa sadece hazırla (kartta "Başlat" düğmesi çıkar). "başlayacağım" gibi gelecek zaman sayılmaz.
-  const asked = /başlat|başlayalım|başlıyorum|başla(?=[\s!.,]|$)|hemen|şimdi|hadi|\bstart\b|\bgo\b/i.test(userText);
+  // isteği yoksa sadece hazırla (kartta "Başlat" düğmesi çıkar). Sözler her dil için lang/index.ts'te.
+  const asked = Object.values(LANGS).some((l) => l.startWords.test(userText));
   const start = a.start === true && asked;
   const r = ctx.setupSession(minutes, project, start);
   return { minutes, project, ok: r.ok, started: r.ok && start, text: r.text };
@@ -530,7 +529,7 @@ function proposalHtml(p: Proposal, i: number): string {
       (b) => `
         <li>
           <span class="ai-plan-when">${escapeHtml(whenText(b))} · ${clockText(b.start)}–${clockText(b.end)}</span>
-          <span class="ai-plan-name">${escapeHtml(blockName(b))}</span>
+          <span class="ai-plan-name">${b.kind === "study" ? subjectText(b.subject) : userText(blockName(b))}</span>
           <span class="ai-plan-tag ${b.kind}">${b.kind === "study" ? "çalışma" : "sabit"}</span>
         </li>`,
     )
@@ -538,7 +537,7 @@ function proposalHtml(p: Proposal, i: number): string {
   const foot =
     p.status === "pending"
       ? `<div class="ai-plan-actions">
-           <button class="small primary" data-add="${i}">Programa ekle (${p.blocks.length})</button>
+           <button class="small primary" data-add="${i}">${T("Programa ekle ({n})", { n: p.blocks.length })}</button>
            <button class="small ghost" data-cancel="${i}">Vazgeç</button>
          </div>`
       : p.status === "added"
@@ -606,10 +605,10 @@ function matRowHtml(m: Material, nested = false): string {
       <label>
         <input type="checkbox" data-mat-active="${m.id}" ${m.active ? "checked" : ""} />
         <span class="ai-mat-kind">${KIND_OF(m)}</span>
-        <span class="ai-mat-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</span>
+        <span class="ai-mat-name" title="${escapeHtml(m.name)}" data-no-i18n>${escapeHtml(m.name)}</span>
       </label>
       <span class="muted ai-mat-meta">${sizeText(m.size)}${state ? ` · ${state}` : ""}</span>
-      <button type="button" class="icon ai-mat-del" data-mat-del="${m.id}" title="Sil" aria-label="${escapeHtml(m.name)} sil">×</button>
+      <button type="button" class="icon ai-mat-del" data-mat-del="${m.id}" title="Sil" aria-label="${T("{ad} sil", { ad: escapeHtml(m.name) })}">×</button>
     </li>`;
 }
 
@@ -651,12 +650,12 @@ function matsHtml(): string {
           <label>
             <input type="checkbox" data-folder-active="${escapeHtml(name)}" ${on === list.length ? "checked" : ""} />
             <span class="ai-mat-kind">KLS</span>
-            <span class="ai-mat-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
+            <span class="ai-mat-name" title="${escapeHtml(name)}" data-no-i18n>${escapeHtml(name)}</span>
           </label>
-          <span class="muted ai-mat-meta">${list.length} dosya · ${on} işaretli</span>
+          <span class="muted ai-mat-meta">${T("{n} dosya · {m} işaretli", { n: list.length, m: on })}</span>
           <button type="button" class="icon ai-mat-del" data-folder-open="${escapeHtml(name)}" aria-expanded="${open}"
             title="${open ? "Kapat" : "Dosyaları göster"}">${open ? "▴" : "▾"}</button>
-          <button type="button" class="icon ai-mat-del" data-folder-del="${escapeHtml(name)}" title="Klasörü sil" aria-label="${escapeHtml(name)} klasörünü sil">×</button>
+          <button type="button" class="icon ai-mat-del" data-folder-del="${escapeHtml(name)}" title="Klasörü sil" aria-label="${T("{ad} klasörünü sil", { ad: escapeHtml(name) })}">×</button>
         </li>
         ${open ? list.map((m) => matRowHtml(m, true)).join("") : ""}`;
     })
@@ -677,8 +676,6 @@ function refreshMats(): void {
   if (el) el.innerHTML = matsHtml();
 }
 
-const SUPPORTED = /\.(pdf|txt|md|csv|png|jpe?g|webp|heic|heif)$/i;
-
 // Groq yolunda dosyaları sırayla oku (aynı anda hepsini okumak dakikalık sınırı doldurur).
 let readQueue: Promise<void> = Promise.resolve();
 function queueRead(m: Material): void {
@@ -690,7 +687,7 @@ function queueRead(m: Material): void {
       });
     } catch (err) {
       const code = err instanceof Error ? err.message : "";
-      toast(code === "ocr-daily-limit" ? "Bugünkü sayfa okuma hakkın doldu; kalan sayfalar yarın okunur." : `${m.name} okunamadı.`);
+      toast(code === "ocr-daily-limit" ? "Bugünkü sayfa okuma hakkın doldu; kalan sayfalar yarın okunur." : T("{ad} okunamadı.", { ad: m.name }));
     } finally {
       reading.delete(m.id);
       refreshMats();
@@ -703,7 +700,7 @@ async function addFiles(files: File[], folderOf: (f: File) => string | undefined
   let skipped = 0;
   let added = 0;
   for (const file of files) {
-    if (!SUPPORTED.test(file.name) || file.size > MAX_SIZE) {
+    if (!acceptable(file)) {
       skipped++;
       continue;
     }
@@ -718,8 +715,8 @@ async function addFiles(files: File[], folderOf: (f: File) => string | undefined
         .finally(refreshMats);
   }
   refreshMats();
-  if (added > 1) toast(`${added} materyal eklendi.`);
-  if (skipped) toast(`${skipped} dosya atlandı (desteklenmeyen tür ya da 50 MB'tan büyük).`);
+  if (added > 1) toast(T("{n} materyal eklendi.", { n: added }));
+  if (skipped) toast(T("{n} dosya atlandı (desteklenmeyen tür ya da {mb} MB'tan büyük).", { n: skipped, mb: FILES.maxMb }));
 }
 
 /** Sürükle-bırak: klasörleri (alt klasörler dahil) gezip dosyaları toplar. */
@@ -778,7 +775,7 @@ const HISTORY_ICON = svg('<path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/><path d="M1
 const PLUS_ICON = svg('<path d="M12 5v14M5 12h14"/>');
 const CLIP_ICON = svg('<path d="m20 11.5-7.8 7.8a5 5 0 0 1-7-7L13 4.5a3.4 3.4 0 0 1 4.8 4.8l-7.7 7.7a1.7 1.7 0 0 1-2.4-2.4l7-7"/>');
 
-const NOTICE_KEY = "gazzla.aiNotice";
+const NOTICE_KEY = KEYS.aiNotice;
 
 /** Bugün kalan hak ("Bugün 23 soru hakkın var"). Yerelde (sınırsız) boş. */
 function leftText(): string {
@@ -804,7 +801,7 @@ function historyHtml(): string {
             (c) => `
           <li class="${c.id === current[mode].id ? "on" : ""}">
             <button type="button" class="ai-history-open" data-chat-open="${c.id}">
-              <span class="ai-history-title">${escapeHtml(c.title || "Sohbet")}</span>
+              <span class="ai-history-title">${c.title ? userText(c.title) : "Sohbet"}</span>
               <span class="muted">${new Date(c.updatedAt).toLocaleDateString(LOCALE, { day: "numeric", month: "short" })} · ${c.msgs.length} mesaj</span>
             </button>
             <button type="button" class="icon ai-mat-del" data-chat-del="${c.id}" title="Sil" aria-label="Sohbeti sil">×</button>
@@ -1163,7 +1160,7 @@ function coachRequest(ctx: AssistantCtx, h: Msg[], answer: Msg): Promise<Respons
     { role: "system", content: systemPrompt(ctx) },
     ...h
       .filter((m) => m !== answer && !m.error)
-      .slice(-20)
+      .slice(-AI.history.coach)
       .map((m) => ({
         role: m.role,
         content: withToolNotes(m),
@@ -1174,7 +1171,7 @@ function coachRequest(ctx: AssistantCtx, h: Msg[], answer: Msg): Promise<Respons
 
 function studySystemPrompt(names: string[], viaExcerpts = false): string {
   return [
-    "Sen Gazzla Ders Asistanısın: Gazzla adlı çalışma uygulamasının ders çalışma asistanı. Kullanıcı üniversite öğrencisi (ETH Zürih).",
+    "Sen Gazzla Ders Asistanısın: Gazzla adlı çalışma uygulamasının ders çalışma asistanı. Kullanıcı bir öğrenci.",
     "Görevin: anlamadığı yeri açık ve sade anlatmak, sınav ve alıştırma sorularını adım adım çözmek, özet çıkarmak,",
     "istenirse ona soru sorup cevabını değerlendirmek. Öğretmen gibi ol: önce sezgi, sonra ayrıntı; gerekirse küçük bir örnek.",
     names.length
@@ -1195,7 +1192,7 @@ function studySystemPrompt(names: string[], viaExcerpts = false): string {
     "",
     // Çalışma verisi ve program bilerek GÖNDERİLMİYOR: program Google Takvim'den gelen etkinlikleri içerebilir ve
     // bu servisin ücretsiz katmanı içerikleri ürün geliştirmede kullanabiliyor (gizlilik sayfasındaki söz).
-    `Bugün: ${new Date().toLocaleDateString("tr-TR", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.`,
+    `Bugün: ${new Date().toLocaleDateString(PROMPT_LOCALE, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}.`,
   ].join("\n");
 }
 
@@ -1217,7 +1214,7 @@ async function studyRequest(ctx: AssistantCtx, h: Msg[], answer: Msg): Promise<R
     const ready = await Promise.all(mats.map((m) => ensureUploaded(m, force)));
     refreshMats();
     const files = ready.map((m) => m.remote!).map(({ uri, mimeType }) => ({ uri, mimeType }));
-    const past = h.filter((m) => m !== answer && !m.error).slice(-12);
+    const past = h.filter((m) => m !== answer && !m.error).slice(-AI.history.files);
     const messages = past.map((m, i) => {
       const last = i === past.length - 1;
       return {
@@ -1258,8 +1255,8 @@ async function studyRequestGroq(h: Msg[], answer: Msg, mats: Material[]): Promis
   answer.note = mats.length ? "cevap hazırlanıyor..." : undefined;
   updateLast(h);
   const question = [...h].reverse().find((x) => x.role === "user")?.content ?? "";
-  const context = pickContext(extracted, question, 7000); // dakikalık sınır küçük: ~2.000 kelimelik alıntı
-  const past = h.filter((m) => m !== answer && !m.error).slice(-8);
+  const context = pickContext(extracted, question, AI.excerptBudget); // dakikalık sınır küçük: ~2.000 kelimelik alıntı
+  const past = h.filter((m) => m !== answer && !m.error).slice(-AI.history.excerpts);
   const messages = past.map((m, i) => {
     const last = i === past.length - 1;
     return {
@@ -1345,7 +1342,7 @@ async function send(ctx: AssistantCtx, text: string): Promise<void> {
 
 // ---------- Ses: kayıt (konuşma → yazı) ----------
 
-const VOICE_KEY = "gazzla.aiVoice";
+const VOICE_KEY = KEYS.aiVoice;
 let voiceMode = (() => {
   try {
     return localStorage.getItem(VOICE_KEY) === "1";
@@ -1409,13 +1406,13 @@ async function startRec(ctx: AssistantCtx): Promise<void> {
     for (const v of samples) sum += v * v;
     const rms = Math.sqrt(sum / samples.length);
     const now = Date.now();
-    if (rms > 0.02) {
+    if (rms > AI.voice.threshold) {
       heard = true;
       lastLoud = now;
     }
-    if (heard && now - lastLoud > 1500) stopRec(false);
-    else if (!heard && now - startedAt > 8000) stopRec(true);
-    else if (now - startedAt > 60000) stopRec(false);
+    if (heard && now - lastLoud > AI.voice.silence) stopRec(false);
+    else if (!heard && now - startedAt > AI.voice.noSpeech) stopRec(true);
+    else if (now - startedAt > AI.voice.max) stopRec(false);
   }, 100);
 
   rec.onstop = async () => {
@@ -1465,7 +1462,7 @@ function stopRec(discard: boolean): void {
 // ---------- Ses: okuma (yazı → konuşma) ----------
 // Tarayıcının kendi sesleri (Edge'de "Microsoft ... Online (Natural)" Türkçe sesler çok iyi).
 
-function turkishVoice(): SpeechSynthesisVoice | undefined {
+function browserVoice(): SpeechSynthesisVoice | undefined {
   const voices = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(LANG));
   return voices.find((v) => /natural|online/i.test(v.name)) ?? voices[0];
 }
@@ -1481,7 +1478,7 @@ function speak(text: string, ctx: AssistantCtx): void {
   stopSpeaking();
   const u = new SpeechSynthesisUtterance(clean);
   u.lang = LOCALE;
-  const v = turkishVoice();
+  const v = browserVoice();
   if (v) u.voice = v;
   u.rate = 1.05;
   // Okuma bitince, sesli sohbet hâlâ açıksa ve sayfadaysak yeniden dinlemeye başla.
